@@ -1,0 +1,27 @@
+name: Build ERPNext CRM image
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            ERPNEXT_VERSION=v16.64.0
+          tags: |
+            ghcr.io/yash-thakur/erpnext_crm:latest
+            ghcr.io/yash-thakur/erpnext_crm:v16.64.0-crm-${{ github.sha }}
