@@ -89,3 +89,28 @@ logo.write_text(
     "</svg>\n"
 )
 print("patched relief_events: role fixture, add_to_apps_screen, logo")
+
+
+# 6) Exact asset URLs were cached as 404 before permissions were fixed;
+#    serve renamed copies and point hooks/page code at them.
+import shutil
+renames = {
+    "css/relief_events.css": "css/relief_events_v2.css",
+    "js/relief_events.js": "js/relief_events_v2.js",
+    "images/relief-events-gold.png": "images/relief-events-gold-v2.png",
+    "images/relief-banner.png": "images/relief-banner-v2.png",
+}
+for old, new in renames.items():
+    src = public / old
+    if src.exists():
+        shutil.copyfile(src, public / new)
+        os.chmod(public / new, 0o644)
+for path in APP.rglob("*"):
+    if path.is_file() and path.suffix in (".py", ".js", ".json", ".html") and "public" not in path.parts:
+        text = path.read_text(errors="ignore")
+        updated = text
+        for old, new in renames.items():
+            updated = updated.replace(old, new)
+        if updated != text:
+            path.write_text(updated)
+            print("cache-busted asset refs in", path)
