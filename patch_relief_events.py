@@ -114,3 +114,14 @@ for path in APP.rglob("*"):
         if updated != text:
             path.write_text(updated)
             print("cache-busted asset refs in", path)
+
+
+# 7) Client portal template is standalone (no Frappe JS), so frappe.call
+#    is undefined and the page stuck on Loading. Inject a fetch shim.
+portal = APP / "www" / "relief-client.html"
+if portal.exists():
+    text = portal.read_text()
+    shim = 'if(typeof frappe==="undefined"){window.frappe={call:function(o){var fd=new FormData();Object.keys(o.args||{}).forEach(function(k){fd.append(k,o.args[k])});fetch("/api/method/"+o.method,{method:"POST",body:fd}).then(function(r){return r.json()}).then(function(d){if(o.callback)o.callback(d)}).catch(function(e){if(o.error)o.error(e)})}}}'
+    if shim not in text and "(function(){" in text:
+        portal.write_text(text.replace("(function(){", "(function(){\n" + shim, 1))
+        print("patched relief-client frappe.call shim")
