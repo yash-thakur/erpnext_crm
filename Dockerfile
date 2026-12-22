@@ -15,6 +15,6 @@ RUN bench get-app crm https://github.com/frappe/crm --branch version-16 \
     && tar -xzf /tmp/relief-events-app.tar.gz -C /tmp/relief-events-extract --strip-components=1 \
     && cp -r /tmp/relief-events-extract apps/relief_events \
     && ./env/bin/pip install -e apps/relief_events \
-    && { grep -qx relief_events sites/apps.txt || echo relief_events >> sites/apps.txt; } \
+    && { grep -qx relief_events sites/apps.txt || printf '\nrelief_events\n' >> sites/apps.txt; } \
     && bench build --app crm \
     && bench build --app relief_events
