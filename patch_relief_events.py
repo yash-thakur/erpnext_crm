@@ -34,6 +34,19 @@ add_to_apps_screen = [
 
 logo = APP / "public" / "images" / "relief-events-logo.svg"
 logo.parent.mkdir(parents=True, exist_ok=True)
+
+# 3) patches.txt must contain both section headers; v0.2.0 ships only
+#    [post_model_sync], so migrate fails with:
+#    ValidationError: Patch type PatchType.pre_model_sync not found
+patches_file = APP / "patches.txt"
+if patches_file.exists():
+    patches = patches_file.read_text()
+    if "[pre_model_sync]" not in patches:
+        patches_file.write_text("[pre_model_sync]\n\n" + patches.lstrip())
+    if "[post_model_sync]" not in patches:
+        with patches_file.open("a") as f:
+            f.write("\n[post_model_sync]\n")
+print("patched patches.txt sections")
 logo.write_text(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
     '<rect width="100" height="100" rx="20" fill="#e11d48"/>'
