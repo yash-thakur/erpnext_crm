@@ -35,6 +35,41 @@ add_to_apps_screen = [
 logo = APP / "public" / "images" / "relief-events-logo.svg"
 logo.parent.mkdir(parents=True, exist_ok=True)
 
+
+# 4) Workspace links ship type/link_type swapped (type=DocType/Page/URL,
+#    link_type empty). Frappe expects type=Link/Card Break and
+#    link_type=DocType/Page/Report/URL; otherwise get_desktop_page fails
+#    with is_item_allowed(item_type=None) -> workspace Server Error.
+import os
+import stat
+
+for ws_file in APP.glob("**/workspace/**/*.json"):
+    try:
+        data = json.loads(ws_file.read_text())
+    except Exception:
+        continue
+    changed = False
+    for link in data.get("links", []):
+        if link.get("type") in ("DocType", "Page", "Report", "Dashboard", "URL"):
+            link["link_type"] = link["type"]
+            link["type"] = "Link"
+            changed = True
+    if changed:
+        ws_file.write_text(json.dumps(data, indent=1))
+        print("fixed workspace links", ws_file)
+
+# 5) Tar ships public assets drwxr-x---; nginx cannot read them (404 for
+#    logo/CSS). Make public tree and parent dirs world-readable/executable.
+for parent in [APP.parent, APP]:
+    os.chmod(parent, os.stat(parent).st_mode | stat.S_IXOTH)
+public = APP / "public"
+if public.exists():
+    for root, dirs, files in os.walk(public):
+        os.chmod(root, 0o755)
+        for name in files:
+            os.chmod(os.path.join(root, name), 0o644)
+print("patched workspace links and public permissions")
+
 # 3) patches.txt must contain both section headers; v0.2.0 ships only
 #    [post_model_sync], so migrate fails with:
 #    ValidationError: Patch type PatchType.pre_model_sync not found
