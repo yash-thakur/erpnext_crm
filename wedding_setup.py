@@ -36,7 +36,7 @@ def setup():
     _price_privacy()
     _disable_portal()
     _workspace()
-    _sample_data()
+    _sample_data(); _cleanup_sample(); _gap_fields(); _dashboard(); _scripts()
     frappe.db.commit()
     frappe.clear_cache()
 
@@ -242,3 +242,96 @@ def _sample_data():
         if not frappe.db.exists("Task", {"subject": subject}):
             frappe.get_doc({"doctype": "Task", "subject": subject, "project": project.name,
                             "relief_category": category, "status": "Open"}).insert(ignore_permissions=True)
+
+
+@frappe.whitelist()
+def create_revision(name):
+    src = frappe.get_doc("Quotation", name)
+    doc = frappe.copy_doc(src)
+    doc.relief_revision = (src.get("relief_revision") or 1) + 1
+    doc.relief_stage = "Negotiation"
+    doc.insert(ignore_permissions=True)
+    frappe.db.commit()
+    return doc.name
+
+@frappe.whitelist()
+def make_instalments(name):
+    q = frappe.get_doc("Quotation", name)
+    total = q.grand_total or 0
+    made = []
+    for i, (pct, stage) in enumerate([(60, "Advance on Booking"), (30, "Before Event"), (10, "On Event Day")], 1):
+        note = f"{name} instalment {i} {pct}%"
+        if frappe.db.exists("Relief Payment Collection", {"notes": note}):
+            continue
+        d = frappe.get_doc({"doctype": "Relief Payment Collection", "customer": q.party_name, "quotation": name, "instalment_label": note, "percent": pct, "amount": total * pct / 100, "due_date": q.valid_till or q.transaction_date, "status": "Pending", "notes": note, "relief_instalment_no": i, "relief_due_stage": stage})
+        d.insert(ignore_permissions=True)
+        made.append(d.name)
+    frappe.db.commit()
+    return made
+
+def on_quotation_update(doc, method=None):
+    try:
+        make_instalments(doc.name)
+    except Exception:
+        frappe.db.rollback()
+
+def _dashboard():
+    import json
+    cards = [("Wedding Enquiries", "CRM Lead"), ("Wedding Deals", "CRM Deal"), ("Quotations Total Only", "Quotation"), ("Wedding Projects", "Project"), ("Wedding Tasks", "Task"), ("Vendor Bookings Internal", "Relief Vendor Booking"), ("Payment Collections", "Relief Payment Collection")]
+    for label, dt in cards:
+        if not frappe.db.exists("Number Card", label):
+            try:
+                frappe.get_doc({"doctype": "Number Card", "label": label, "document_type": dt, "function": "Count", "is_public": 1, "module": "Relief Events"}).insert(ignore_permissions=True)
+            except Exception:
+                frappe.db.rollback()
+    if not frappe.db.exists("Workspace", "Wedding Operations"):
+        return
+    ws = frappe.get_doc("Workspace", "Wedding Operations")
+    ws.shortcuts = []
+    for label, dt in cards:
+        ws.append("shortcuts", {"type": "DocType", "link_to": dt, "label": label})
+    ws.number_cards = []
+    for label, dt in cards:
+        if frappe.db.exists("Number Card", label):
+            ws.append("number_cards", {"number_card_name": label, "label": label})
+    blocks = [{"type": "header", "data": {"text": "Indian Wedding Flow (Staff Only)", "col": 12}}]
+    blocks += [{"type": "number_card", "data": {"number_card_name": label, "col": 4}} for label, dt in cards]
+    blocks += [{"type": "shortcut", "data": {"shortcut_name": label, "col": 3}} for label, dt in cards]
+    ws.content = json.dumps(blocks)
+    ws.flags.ignore_links = True
+    try:
+        ws.save(ignore_permissions=True)
+    except Exception as e:
+        frappe.db.rollback(); print("dashboard skipped", e)
+
+def _scripts():
+    script = "frappe.ui.form.on('Quotation',{refresh(frm){frm.add_custom_button('Create Revision',()=>frappe.call({method:'relief_events.wedding_setup.create_revision',args:{name:frm.doc.name},callback:r=>frappe.set_route('Form','Quotation',r.message)}));frm.add_custom_button('Generate 60-30-10 Instalments',()=>frappe.call({method:'relief_events.wedding_setup.make_instalments',args:{name:frm.doc.name},callback:()=>frappe.msgprint('Instalments generated')}));}});"
+    if not frappe.db.exists("Client Script", "Relief Quotation Revision"):
+        frappe.get_doc({"doctype": "Client Script", "name": "Relief Quotation Revision", "dt": "Quotation", "view": "Form", "enabled": 1, "script": script}).insert(ignore_permissions=True)
+    if frappe.db.exists("Server Script", "Relief Quotation Instalments"):
+        frappe.delete_doc("Server Script", "Relief Quotation Instalments", force=True, ignore_permissions=True)
+
+def _cleanup_sample():
+    for dt, filters in [("CRM Lead", {"first_name": "SAMPLE"}), ("Project", {"project_name": "SAMPLE - Indian Wedding"})]:
+        rows = frappe.db.get_all(dt, filters=filters, fields=["name"], order_by="creation asc")
+        for r in rows[1:]:
+            try:
+                frappe.delete_doc(dt, r.name, force=True, ignore_permissions=True)
+            except Exception:
+                frappe.db.rollback()
+    rows = frappe.db.get_all("Task", filters={"subject": ["like", "SAMPLE -%"]}, fields=["name", "subject"], order_by="creation asc")
+    seen = set()
+    for r in rows:
+        if r.subject in seen:
+            try:
+                frappe.delete_doc("Task", r.name, force=True, ignore_permissions=True)
+            except Exception:
+                frappe.db.rollback()
+        seen.add(r.subject)
+
+def _gap_fields():
+    f = {"CRM Deal": [{"fieldname": "relief_visualisation_notes", "label": "Site Visit Visualisation Notes", "fieldtype": "Small Text"}, {"fieldname": "relief_negotiation_notes", "label": "Negotiation Notes", "fieldtype": "Small Text"}, {"fieldname": "relief_advance_mode", "label": "Advance Mode (Spot/Parts)", "fieldtype": "Select", "options": "Spot\nParts\nSpot + Parts"}, {"fieldname": "relief_wrapup_notes", "label": "Wrap-Up / Success Closure Notes", "fieldtype": "Small Text"}], "Project": [{"fieldname": "relief_during_flow", "label": "During Event Flow", "fieldtype": "Small Text"}, {"fieldname": "relief_onsite_demands", "label": "On-Site Demands (Client+Bharat Confirm)", "fieldtype": "Small Text"}, {"fieldname": "relief_wrapup_notes", "label": "Wrap-Up / Success Closure Notes", "fieldtype": "Small Text"}]}
+    try:
+        create_custom_fields(f, update=True)
+    except Exception as e:
+        frappe.db.rollback(); print("gap fields skipped", e)
