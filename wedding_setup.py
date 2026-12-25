@@ -123,7 +123,7 @@ def _statuses():
             continue
         for i, stage in enumerate(STAGES):
             if not frappe.db.exists(dt, stage):
-                values = {"status": stage}
+                values = {"lead_status" if "Lead" in dt else "deal_status": stage}
                 meta = frappe.get_meta(dt)
                 if meta.has_field("position"):
                     values["position"] = i + 1
