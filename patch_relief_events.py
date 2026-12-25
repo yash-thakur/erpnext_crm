@@ -135,9 +135,9 @@ hooks = hooks_file.read_text()
 if "wedding_setup" not in hooks:
     hooks += "\n\nafter_migrate = ['relief_events.wedding_setup.setup']\nafter_install = 'relief_events.wedding_setup.setup'\n"
 # Logo under a fresh name to bypass stale cached 404s for the old SVG URL.
-hooks = hooks.replace("relief-events-logo.svg", "relief-events-logo-v3.svg")
+hooks = hooks.replace("relief-events-logo.svg", "relief-events-logo-v4.svg")
 hooks_file.write_text(hooks)
-logo_v3 = APP / "public" / "images" / "relief-events-logo-v3.svg"
+logo_v3 = APP / "public" / "images" / "relief-events-logo-v4.svg"
 if logo.exists():
     shutil.copyfile(logo, logo_v3)
 # Disable client portal pages (staff-only operation).
