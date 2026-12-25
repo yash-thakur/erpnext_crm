@@ -130,7 +130,7 @@ if portal.exists():
 # 6) Staff-only Indian wedding operations: inject setup module and run it
 #    on migrate/install. Clients/vendors do not use the software.
 import shutil
-shutil.copyfile("wedding_setup.py", APP / "wedding_setup.py")
+shutil.copyfile("/tmp/wedding_setup.py", APP / "wedding_setup.py") if os.path.exists("/tmp/wedding_setup.py") else None
 hooks = hooks_file.read_text()
 if "wedding_setup" not in hooks:
     hooks += "\n\nafter_migrate = ['relief_events.wedding_setup.setup']\nafter_install = 'relief_events.wedding_setup.setup'\n"
