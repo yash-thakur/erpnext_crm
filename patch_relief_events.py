@@ -156,5 +156,5 @@ if "on_quotation_update" not in hooks:
 hooks_file = APP / "hooks.py"
 hooks = hooks_file.read_text()
 import re
-hooks = hooks.replace("relief-events-logo-v4.svg", "relif-event-black-v5.png").replace("relief-events-logo.svg", "relif-event-black-v5.png")
+hooks = hooks.replace("relief-events-logo-v4.svg", "relief-events-logo.png").replace("relief-events-logo.svg", "relief-events-logo.png")
 hooks_file.write_text(hooks)
