@@ -36,3 +36,8 @@ RUN cp -a apps/crm/crm/public/frontend/assets apps/crm/crm/public/frontend/asset
     && grep -rl '"assets/' apps/crm/crm/public/frontend/assets-v3/*.js | xargs -r sed -i 's#"assets/#"assets-v3/#g' \
     && sed -i 's#frontend/assets/#frontend/assets-v3/#g' apps/crm/crm/www/crm.html \
     && sed -i 's#/assets/crm/images/logo.svg#/assets/crm/images/logo.png#g' apps/crm/crm/hooks.py
+
+COPY --chown=frappe:frappe wedding_setup.py /tmp/wedding_setup.py
+RUN cp /tmp/wedding_setup.py apps/relief_events/relief_events/wedding_setup.py \
+    && printf '%s' 'self.addEventListener("install",function(){self.skipWaiting()});self.addEventListener("activate",function(e){e.waitUntil(caches.keys().then(function(k){return Promise.all(k.map(function(c){return caches.delete(c)}))}).then(function(){return self.registration.unregister()}).then(function(){return self.clients.matchAll()}).then(function(cs){cs.forEach(function(c){c.navigate(c.url)})}))});' > apps/crm/crm/public/frontend/sw.js \
+    && sed -i '/registerSW/d' apps/crm/crm/www/crm.html
