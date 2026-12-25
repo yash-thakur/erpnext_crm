@@ -1,0 +1,244 @@
+"""Relief Events Indian wedding operations setup.
+Staff-only (6-10 employees). Clients and vendors do NOT use the software;
+employees coordinate vendors internally and record WhatsApp/call updates.
+Idempotent; run from after_migrate / after_install.
+"""
+import frappe
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+STAGES = [
+    "Enquiry (WhatsApp/Call)", "Requirements & Office Presentation",
+    "Rough Quotation", "Site Visit & Visualisation",
+    "Requirements Updated", "Meetings & Options Finalised 1-by-1",
+    "Negotiation", "Price Finalised (Bharat Only)",
+    "Advance Received (Spot/Parts)", "Vendor Date Booking & Price Finalisation",
+    "Event Checklists Ready", "Pre-Event Decor Check",
+    "During Event - On-Site Demands", "Props Return (Vendor/Godown)",
+    "Missing Items Noted", "Extra Items - Additional Payment",
+    "Wrap-Up & Success Closure", "Lost / Cancelled",
+]
+ROLES = ["Relief Owner", "Relief Coordinator", "Relief Decor Lead",
+         "Relief Vendor Coordinator", "Relief Onsite Lead",
+         "Relief Accounts Assistant", "Price Access"]
+
+def _doc(dt, name, values):
+    if frappe.db.exists(dt, name):
+        return frappe.get_doc(dt, name)
+    d = frappe.get_doc({"doctype": dt, **values})
+    d.insert(ignore_permissions=True)
+    return d
+
+def setup():
+    for role in ROLES:
+        _doc("Role", role, {"role_name": role, "desk_access": 1})
+    _custom_fields()
+    _statuses()
+    _price_privacy()
+    _disable_portal()
+    _workspace()
+    _sample_data()
+    frappe.db.commit()
+    frappe.clear_cache()
+
+def _cf(fieldname, label, fieldtype="Data", options=None, permlevel=0):
+    d = {"fieldname": fieldname, "label": label, "fieldtype": fieldtype, "permlevel": permlevel}
+    if options:
+        d["options"] = options
+    return d
+
+def _custom_fields():
+    stage = "\n".join(STAGES)
+    create_custom_fields({
+        "CRM Lead": [
+            _cf("relief_enquiry_source", "Enquiry Source", "Select", "WhatsApp\nCall\nWalk-in\nReference\nInstagram\nWebsite"),
+            _cf("relief_wedding_date", "Wedding Date", "Date"),
+            _cf("relief_venue", "Venue"), _cf("relief_city", "City"),
+            _cf("relief_guest_count", "Guest Count", "Int"),
+            _cf("relief_functions", "Functions (Haldi/Mehndi/Sangeet/Wedding/Reception)", "Small Text"),
+            _cf("relief_meeting_status", "Meeting / Presentation Status", "Select", "Not Scheduled\nScheduled\nOffice Presentation Done\nSite Visit Done\nVisualisation Shared"),
+            _cf("relief_site_visit_date", "Site Visit Date", "Date"),
+            _cf("relief_whatsapp_notes", "WhatsApp / Call Notes (internal)", "Text"),
+            _cf("relief_next_followup", "Next Follow-up", "Date"),
+        ],
+        "CRM Deal": [
+            _cf("relief_stage", "Relief Stage", "Select", stage),
+            _cf("relief_wedding_date", "Wedding Date", "Date"),
+            _cf("relief_venue", "Venue"),
+            _cf("relief_functions_finalised", "Functions Finalised 1-by-1", "Small Text"),
+            _cf("relief_quotation_revision", "Quotation Revision", "Int"),
+            _cf("relief_total_only", "Total-Only Quotation (no item prices)", "Check"),
+            _cf("relief_price_finalised_bharat", "Price Finalised by Bharat", "Check"),
+            _cf("relief_advance_received", "Advance Received", "Currency", permlevel=1),
+            _cf("relief_balance", "Balance", "Currency", permlevel=1),
+            _cf("relief_vendor_booking_status", "Vendor Booking Status", "Select", "Not Started\nDates Checking\nBooked\nPrice Finalised\nConfirmed on WhatsApp"),
+            _cf("relief_checklist_status", "Checklist Status", "Select", "Not Ready\nIn Progress\nReady\nDecor Checked"),
+            _cf("relief_missing_items", "Missing Items", "Small Text"),
+            _cf("relief_extra_items", "Extra Items / Additional Payment", "Small Text"),
+            _cf("relief_whatsapp_notes", "WhatsApp Notes (internal)", "Text"),
+        ],
+        "Quotation": [
+            _cf("relief_revision", "Relief Revision", "Int"),
+            _cf("relief_stage", "Relief Stage", "Select", stage),
+            _cf("relief_total_only", "Total Only (blank total lines)", "Check"),
+            _cf("relief_price_finalised_by", "Price Finalised By (Bharat only)"),
+        ],
+        "Project": [
+            _cf("relief_stage", "Relief Stage", "Select", stage),
+            _cf("relief_wedding_date", "Wedding Date", "Date"),
+            _cf("relief_venue", "Venue"),
+            _cf("relief_onsite_lead", "On-Site Lead (employee)"),
+            _cf("relief_decor_check", "Pre-Event Decor Check", "Select", "Pending\nDone\nIssues Noted"),
+            _cf("relief_client_confirmation", "On-Site Demand - Client Confirmed", "Check"),
+            _cf("relief_bharat_confirmation", "On-Site Demand - Bharat Confirmed", "Check"),
+            _cf("relief_props_return", "Props Return", "Select", "Pending\nReturned to Vendor\nReturned to Godown\nMissing Items Noted"),
+            _cf("relief_missing_items", "Missing Items", "Small Text"),
+            _cf("relief_extra_items", "Extra Items / Additional Payment", "Small Text"),
+        ],
+        "Task": [
+            _cf("relief_category", "Relief Category", "Select", "Enquiry\nMeeting\nSite Visit\nQuotation Revision\nVendor Booking\nChecklist\nDecor Check\nDuring Event\nProps Return\nMissing/Extra Items\nWrap-Up"),
+            _cf("relief_vendor", "Vendor (internal coordination)", "Link", "Supplier"),
+            _cf("relief_confirmation_needed", "Needs Client + Bharat Confirmation", "Check"),
+        ],
+        "Supplier": [
+            _cf("relief_internal_only", "Internal Only - Vendor Does Not Use Software", "Check"),
+            _cf("relief_whatsapp", "Vendor WhatsApp"),
+            _cf("relief_category", "Vendor Category", "Select", "Decor\nProps\nSound/Light\nPhoto/Video\nMakeup\nVenue\nTransport\nOther"),
+        ],
+        "Relief Vendor Booking": [
+            _cf("relief_internal_coordinator", "Internal Coordinator (employee)"),
+            _cf("relief_client_confirmation", "Client Confirmed", "Check"),
+            _cf("relief_bharat_confirmation", "Bharat Confirmed", "Check"),
+            _cf("relief_props_return", "Props Return", "Select", "Pending\nReturned to Vendor\nReturned to Godown\nMissing Items Noted"),
+            _cf("relief_missing_items", "Missing Items", "Small Text"),
+        ],
+        "Relief Payment Collection": [
+            _cf("relief_installment_no", "Installment No", "Int"),
+            _cf("relief_due_stage", "Due Stage", "Select", "Advance on Booking\nPart Payment\nBefore Event\nOn Event Day\nExtra Items\nFinal Closure"),
+        ],
+    }, update=True)
+
+def _statuses():
+    for dt in ("CRM Lead Status", "CRM Deal Status"):
+        if not frappe.db.exists("DocType", dt):
+            continue
+        for i, stage in enumerate(STAGES):
+            if not frappe.db.exists(dt, stage):
+                values = {"status": stage}
+                meta = frappe.get_meta(dt)
+                if meta.has_field("position"):
+                    values["position"] = i + 1
+                try:
+                    frappe.get_doc({"doctype": dt, **values}).insert(ignore_permissions=True)
+                except Exception:
+                    frappe.db.rollback()
+
+def _price_privacy():
+    # Price Access: Bharat only.
+    for row in frappe.get_all("Has Role", filters={"role": "Price Access"}, fields=["name", "parent"]):
+        if row.parent != "bharat@reliefevents.in":
+            frappe.delete_doc("Has Role", row.name, ignore_permissions=True, force=True)
+    if frappe.db.exists("User", "bharat@reliefevents.in"):
+        user = frappe.get_doc("User", "bharat@reliefevents.in")
+        for role in ("Price Access", "Relief Owner"):
+            if role not in [r.role for r in user.roles]:
+                user.append("roles", {"role": role})
+        user.save(ignore_permissions=True)
+    # Item Price: only Price Access / System Manager.
+    frappe.db.delete("Custom DocPerm", {"parent": "Item Price"})
+    for role in ("Price Access", "System Manager"):
+        frappe.get_doc({"doctype": "Custom DocPerm", "parent": "Item Price",
+                        "parenttype": "DocType", "parentfield": "permissions",
+                        "role": role, "read": 1, "write": 1, "create": 1}).insert(ignore_permissions=True)
+    # Price fields at permlevel 1, granted only to Price Access / System Manager.
+    for dt, fields in {
+        "Quotation": ["grand_total", "total", "net_total"],
+        "Quotation Item": ["rate", "amount"],
+        "Sales Invoice": ["grand_total", "total", "net_total"],
+        "CRM Deal": ["deal_value", "annual_revenue"],
+    }.items():
+        if not frappe.db.exists("DocType", dt):
+            continue
+        for field in fields:
+            if frappe.get_meta(dt).has_field(field):
+                _doc("Property Setter", f"{dt}-{field}-permlevel",
+                     {"doctype_or_field": "DocField", "doc_type": dt,
+                      "field_name": field, "property": "permlevel", "value": "1"})
+        for role in ("Price Access", "System Manager"):
+            if not frappe.db.exists("Custom DocPerm", {"parent": dt, "role": role, "permlevel": 1}):
+                frappe.get_doc({"doctype": "Custom DocPerm", "parent": dt,
+                                "parenttype": "DocType", "parentfield": "permissions",
+                                "role": role, "permlevel": 1, "read": 1, "write": 1}).insert(ignore_permissions=True)
+
+def _disable_portal():
+    # Clients/vendors do not use the software: no signup, no portal reliance.
+    try:
+        ws = frappe.get_doc("Website Settings")
+        if ws.meta.has_field("disable_signup"):
+            ws.disable_signup = 1
+        ws.save(ignore_permissions=True)
+    except Exception:
+        frappe.db.rollback()
+    try:
+        ps = frappe.get_doc("Portal Settings")
+        ps.default_role = None
+        ps.menu = []
+        ps.save(ignore_permissions=True)
+    except Exception:
+        frappe.db.rollback()
+    for dt in ("Relief Client Portal Link", "Relief Client Requirement"):
+        if frappe.db.exists("DocType", dt):
+            frappe.db.delete("Custom DocPerm", {"parent": dt})
+            frappe.get_doc({"doctype": "Custom DocPerm", "parent": dt,
+                            "parenttype": "DocType", "parentfield": "permissions",
+                            "role": "System Manager", "read": 1, "write": 1,
+                            "create": 1, "delete": 1}).insert(ignore_permissions=True)
+
+def _workspace():
+    name = "Wedding Operations"
+    links = [
+        ("CRM Leads", "CRM Lead"), ("CRM Deals", "CRM Deal"),
+        ("Quotations (Total Only)", "Quotation"), ("Projects", "Project"),
+        ("Tasks / Checklists", "Task"), ("Vendor Bookings (Internal)", "Relief Vendor Booking"),
+        ("Payment Collections", "Relief Payment Collection"),
+        ("Packing Lists", "Relief Packing List"), ("Run Sheets", "Relief Run Sheet"),
+        ("Customers", "Customer"), ("Vendors (Internal Only)", "Supplier"),
+    ]
+    if frappe.db.exists("Workspace", name):
+        ws = frappe.get_doc("Workspace", name)
+    else:
+        ws = frappe.get_doc({"doctype": "Workspace", "name": name, "title": name,
+                             "label": name, "module": "Relief Events", "public": 1})
+    ws.title = name
+    ws.label = name
+    ws.public = 1
+    ws.links = []
+    ws.append("links", {"type": "Card Break", "label": "Indian Wedding Flow (Staff Only)"})
+    for label, dt in links:
+        if frappe.db.exists("DocType", dt):
+            ws.append("links", {"type": "Link", "label": label, "link_type": "DocType", "link_to": dt})
+    ws.save(ignore_permissions=True)
+
+def _sample_data():
+
+    if not frappe.db.exists("CRM Lead", {"first_name": "SAMPLE", "last_name": "Wedding Enquiry"}):
+        lead = frappe.get_doc({"doctype": "CRM Lead", "first_name": "SAMPLE",
+            "last_name": "Wedding Enquiry", "relief_enquiry_source": "WhatsApp",
+            "relief_venue": "SAMPLE Venue, Vapi", "relief_functions": "Haldi, Sangeet, Wedding",
+            "relief_whatsapp_notes": "SAMPLE: enquiry on WhatsApp, office presentation next."})
+        lead.insert(ignore_permissions=True)
+    if not frappe.db.exists("Project", {"project_name": "SAMPLE - Indian Wedding"}):
+        project = frappe.get_doc({"doctype": "Project", "project_name": "SAMPLE - Indian Wedding",
+            "relief_stage": "Event Checklists Ready", "relief_venue": "SAMPLE Venue, Vapi",
+            "relief_decor_check": "Pending", "relief_props_return": "Pending"})
+        project.insert(ignore_permissions=True)
+    else:
+        project = frappe.get_doc("Project", {"project_name": "SAMPLE - Indian Wedding"})
+    for subject, category in [
+        ("SAMPLE - Vendor date booking (internal WhatsApp)", "Vendor Booking"),
+        ("SAMPLE - Pre-event decor check", "Decor Check"),
+        ("SAMPLE - Props return to vendor/godown, note missing", "Props Return"),
+        ("SAMPLE - Extra items additional payment / closure", "Wrap-Up"),
+    ]:
+        if not frappe.db.exists("Task", {"subject": subject}):
+            frappe.get_doc({"doctype": "Task", "subject": subject, "project": project.name,
+                            "relief_category": category, "status": "Open"}).insert(ignore_permissions=True)
