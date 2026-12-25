@@ -175,7 +175,7 @@ def _disable_portal():
         ws = frappe.get_doc("Website Settings")
         if ws.meta.has_field("disable_signup"):
             ws.disable_signup = 1
-        ws.save(ignore_permissions=True)
+        ws.content = '[{"type":"header","data":{"text":"Indian Wedding Flow (Staff Only) - CRM Leads, Deals, Quotations, Projects, Vendor Bookings, Payments, Packing, Run Sheets","col":12}}]'; ws.flags.ignore_links = True; ws.insert(ignore_permissions=True) if ws.is_new() else ws.save(ignore_permissions=True)
     except Exception:
         frappe.db.rollback()
     try:
@@ -206,7 +206,7 @@ def _workspace():
     if frappe.db.exists("Workspace", name):
         ws = frappe.get_doc("Workspace", name)
     else:
-        ws = frappe.get_doc({"doctype": "Workspace", "name": name, "title": name,
+        ws = frappe.get_doc({"doctype": "Workspace", "title": name,
                              "label": name, "module": "Relief Events", "public": 1})
     ws.title = name
     ws.label = name
@@ -216,7 +216,7 @@ def _workspace():
     for label, dt in links:
         if frappe.db.exists("DocType", dt):
             ws.append("links", {"type": "Link", "label": label, "link_type": "DocType", "link_to": dt})
-    ws.save(ignore_permissions=True)
+    ws.content = '[{"type":"header","data":{"text":"Indian Wedding Flow (Staff Only) - CRM Leads, Deals, Quotations, Projects, Vendor Bookings, Payments, Packing, Run Sheets","col":12}}]'; ws.flags.ignore_links = True; ws.insert(ignore_permissions=True) if ws.is_new() else ws.save(ignore_permissions=True)
 
 def _sample_data():
 
