@@ -23,3 +23,16 @@ RUN bench get-app crm https://github.com/frappe/crm --branch version-16 \
     && { grep -qx relief_events sites/apps.txt || printf '\nrelief_events\n' >> sites/apps.txt; } \
     && bench build --app crm \
     && bench build --app relief_events
+
+
+# Fix blank /crm: nginx must traverse /home/frappe to serve assets, and
+# CRM assets are served from assets-v3 to bypass stale cached 404s for the
+# original frontend/assets URLs (cached before the permission fix).
+USER root
+RUN chmod o+x /home/frappe
+USER frappe
+RUN cp -a apps/crm/crm/public/frontend/assets apps/crm/crm/public/frontend/assets-v3 \
+    && grep -rl 'frontend/assets/' apps/crm/crm/public/frontend/assets-v3/ | xargs -r sed -i 's#frontend/assets/#frontend/assets-v3/#g' \
+    && grep -rl '"assets/' apps/crm/crm/public/frontend/assets-v3/*.js | xargs -r sed -i 's#"assets/#"assets-v3/#g' \
+    && sed -i 's#frontend/assets/#frontend/assets-v3/#g' apps/crm/crm/www/crm.html \
+    && sed -i 's#/assets/crm/images/logo.svg#/assets/crm/images/logo.png#g' apps/crm/crm/hooks.py
