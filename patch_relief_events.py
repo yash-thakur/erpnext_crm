@@ -144,3 +144,10 @@ if logo.exists():
 for page in (APP / "www").glob("relief-client*"):
     page.rename(page.with_suffix(page.suffix + ".disabled"))
 print("wedding setup injected; portal disabled; logo v3")
+
+# 7) Quotation on_update -> auto 60/30/10 instalments
+hooks_file = APP / "hooks.py"
+hooks = hooks_file.read_text()
+if "on_quotation_update" not in hooks:
+    hooks += "\ndoc_events = {'Quotation': {'on_update': 'relief_events.wedding_setup.on_quotation_update'}}\n"
+    hooks_file.write_text(hooks)
