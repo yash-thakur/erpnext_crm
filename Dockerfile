@@ -45,5 +45,5 @@ RUN cp /tmp/wedding_setup.py apps/relief_events/relief_events/wedding_setup.py \
 RUN ln -sfn /home/frappe/frappe-bench/apps/relief_events/relief_events/public sites/assets/relief_events && ln -sfn /home/frappe/frappe-bench/apps/crm/crm/public sites/assets/crm
 
 
-COPY --chown=frappe:frappe relif_event_black.png apps/relief_events/relief_events/public/images/relif-event-black-v5.png
+COPY --chown=frappe:frappe relif_event_black.png apps/relief_events/relief_events/public/images/relief-events-logo.png
 
