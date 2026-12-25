@@ -41,3 +41,6 @@ COPY --chown=frappe:frappe wedding_setup.py /tmp/wedding_setup.py
 RUN cp /tmp/wedding_setup.py apps/relief_events/relief_events/wedding_setup.py \
     && printf '%s' 'self.addEventListener("install",function(){self.skipWaiting()});self.addEventListener("activate",function(e){e.waitUntil(caches.keys().then(function(k){return Promise.all(k.map(function(c){return caches.delete(c)}))}).then(function(){return self.registration.unregister()}).then(function(){return self.clients.matchAll()}).then(function(cs){cs.forEach(function(c){c.navigate(c.url)})}))});' > apps/crm/crm/public/frontend/sw.js \
     && sed -i '/registerSW/d' apps/crm/crm/www/crm.html
+
+RUN ln -sfn ../../apps/relief_events/relief_events/public sites/assets/relief_events && ln -sfn ../../apps/crm/crm/public sites/assets/crm
+
