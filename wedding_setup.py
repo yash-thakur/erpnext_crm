@@ -578,3 +578,33 @@ def _repair_existing_instalments():
         if str(row.due_date) != str(target):
             frappe.db.set_value("Relief Payment Collection", row.name, "due_date", target)
     frappe.db.commit()
+
+
+# Number Card has no roles child table in this Frappe version; commit each
+# stage so a card error cannot roll back logo/permissions.
+def _leftover_fixes():
+    logo = "/files/relief-events-logo.png"
+    for field in ("app_logo", "favicon", "splash_image"):
+        try:
+            if frappe.get_meta("Website Settings").has_field(field):
+                frappe.db.set_single_value("Website Settings", field, logo)
+        except Exception as e:
+            frappe.db.rollback()
+            print("website logo skipped", field, e)
+    frappe.db.commit()
+    roles = ["Relief Owner", "Relief Manager", "Relief Coordinator", "Sales Manager", "Sales User", "System Manager"]
+    for doctype in ("CRM Deal", "Quotation", "Sales Order"):
+        try:
+            _ensure_read_permission(doctype, roles)
+            frappe.db.commit()
+        except Exception as e:
+            frappe.db.rollback()
+            print("card permission skipped", doctype, e)
+    try:
+        if frappe.db.exists("Number Card", "Wedding Deals"):
+            frappe.db.set_value("Number Card", "Wedding Deals", "is_public", 1)
+            frappe.db.commit()
+    except Exception as e:
+        frappe.db.rollback()
+        print("Wedding Deals card skipped", e)
+    frappe.clear_cache()
