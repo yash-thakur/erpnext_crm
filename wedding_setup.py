@@ -1421,3 +1421,31 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("revision subversions skipped", e)
+
+
+def _print_revision_line():
+    import re
+    pf = frappe.get_doc("Print Format", "Relief Quotation")
+    if "relief_is_revision" in (pf.html or ""):
+        return
+    row = "<tr><td class=\"lbl\">Revision:</td><td colspan=\"3\">{% if doc.get('relief_is_revision') %}Rev {{ doc.relief_revision or 1 }} of {{ doc.relief_parent_quotation or '' }}{% else %}Main{% if doc.get('relief_revision_count') %} ({{ doc.relief_revision_count }} revision(s)){% endif %}{% endif %}</td></tr>"
+    new_html, count = re.subn(r"(Event:</td>.*?</tr>)", lambda m: m.group(1) + row, pf.html or "", count=1, flags=re.S)
+    print("print revision line", count)
+    if count:
+        frappe.db.set_value("Print Format", "Relief Quotation", "html", new_html)
+        frappe.clear_cache()
+        frappe.db.commit()
+
+_setup_before_print_revision = setup
+def setup():
+    try:
+        _setup_before_print_revision()
+    except Exception as e:
+        frappe.db.rollback()
+        print("setup chain error before print revision:", e)
+    try:
+        _print_revision_line()
+        _force_strict_print()
+    except Exception as e:
+        frappe.db.rollback()
+        print("print revision line skipped", e)
