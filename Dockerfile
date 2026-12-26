@@ -47,3 +47,15 @@ RUN ln -sfn /home/frappe/frappe-bench/apps/relief_events/relief_events/public si
 
 COPY --chown=frappe:frappe relif_event_black.png apps/relief_events/relief_events/public/images/relief-events-black.png
 
+
+
+# Login logo under its correct name, plus frontend asset persistence:
+# stash the image-built assets.json outside sites/ (the sites volume
+# shadows it) and wrap nginx-entrypoint.sh so the frontend recreates
+# sites/assets/<app> symlinks + assets.json on every start/redeploy.
+COPY --chown=frappe:frappe relif_event_black.png apps/relief_events/relief_events/public/images/relief-events-logo.png
+COPY relief-frontend.sh /tmp/relief-frontend.sh
+RUN cp -f sites/assets/assets.json assets.json.image || true
+USER root
+RUN EP=$(command -v nginx-entrypoint.sh) && mv "$EP" /usr/local/bin/nginx-entrypoint-orig.sh && cp /tmp/relief-frontend.sh "$EP" && chmod +x "$EP" /usr/local/bin/nginx-entrypoint-orig.sh
+USER frappe
