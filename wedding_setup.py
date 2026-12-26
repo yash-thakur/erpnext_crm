@@ -1449,3 +1449,26 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("print revision line skipped", e)
+
+
+def _link_legacy_revisions():
+    for row in frappe.get_all("Quotation", filters={"relief_revision": [">", 0], "relief_is_revision": ["!=", 1]}, fields=["name", "party_name"], order_by="creation asc"):
+        parent = frappe.db.get_value("Quotation", {"party_name": row.party_name, "relief_is_revision": ["!=", 1], "name": ["!=", row.name]}, "name", order_by="creation asc")
+        if parent:
+            frappe.db.set_value("Quotation", row.name, {"relief_parent_quotation": parent, "relief_is_revision": 1, "relief_revision": frappe.db.count("Quotation", {"relief_parent_quotation": parent}) + 1}, update_modified=False)
+    for q in frappe.get_all("Quotation", filters={"relief_is_revision": ["!=", 1]}, pluck="name"):
+        frappe.db.set_value("Quotation", q, "relief_revision_count", frappe.db.count("Quotation", {"relief_parent_quotation": q}), update_modified=False)
+    frappe.db.commit()
+
+_setup_before_legacy_revisions = setup
+def setup():
+    try:
+        _setup_before_legacy_revisions()
+    except Exception as e:
+        frappe.db.rollback()
+        print("setup chain error before legacy revisions:", e)
+    try:
+        _link_legacy_revisions()
+    except Exception as e:
+        frappe.db.rollback()
+        print("legacy revisions skipped", e)
