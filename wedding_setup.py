@@ -608,3 +608,196 @@ def _leftover_fixes():
         frappe.db.rollback()
         print("Wedding Deals card skipped", e)
     frappe.clear_cache()
+
+
+# --- Quotation working + sample-PDF layout ---
+# Property Setters for permlevel were created without property_type, so
+# meta applied them as strings and every Quotation list/form/print crashed
+# with TypeError: '>' not supported between 'str' and 'int'.
+def _fix_permlevel_property_setters():
+    for name in frappe.get_all("Property Setter", filters={"property": "permlevel"}, pluck="name"):
+        frappe.db.set_value("Property Setter", name, "property_type", "Int", update_modified=False)
+    frappe.clear_cache()
+    frappe.db.commit()
+
+
+_RELIEF_SECTIONS = [
+    ("Essential (Both Days)", [("3D Welcome", "4*8 FT", "7", "2"), ("Welcome Signboard", "3*6 FT", "1", "2"), ("Main Gate", "12*12 FT", "1", "2"), ("Hospitality Desk", "10*3 FT", "1", "2"), ("LED Par Lights", "", "30", "2"), ("Ganesh Idol", "", "1", "2")]),
+    ("Carnival & Haldi (Day 1)", [("Function Signboard", "3*5 FT", "3", "1"), ("Gate Walkway", "12*20 FT", "1", "1"), ("Couple Seating", "12*16 FT", "1", "1"), ("Carpet (Haldi)", "10*10 FT", "1", "1"), ("Couple Sofa", "", "1", "1"), ("Urli", "", "2", "1"), ("Indian Seatings", "", "6", "1"), ("Shade Drapes", "50*20 FT", "2", "1"), ("Game Shade", "40*40 FT", "1", "1"), ("Photobooth", "10*10 FT", "1", "1"), ("Chairs with Bow", "", "200", "1"), ("Genda Flowers", "", "10 KG", "1"), ("Stairs (Rajwadi)", "", "1", "1"), ("Genset", "62 KV", "1", "1")]),
+    ("Sangeet", [("Mirror", "3*6 FT", "1", "1"), ("Gate", "8*140 FT", "1", "1"), ("Stage", "20*32 FT", "1", "1"), ("Console", "", "5", "1"), ("Couple Sofa (Gardening)", "", "1", "1"), ("Photobooth", "10*10 FT", "1", "1"), ("Candles", "", "50", "1"), ("Mattresses", "", "80", "1"), ("Round Tables", "", "10", "1"), ("Dunlop Sofas", "", "12", "1"), ("LED Lights", "", "60", "1"), ("Ground Lights", "", "40", "1"), ("Genset", "125 KV", "1", "1")]),
+    ("Ritual", [("Stage (Groom)", "10*10 FT", "2", "1"), ("Flex (Bride)", "10*10 FT", "1", "1"), ("Indian Seating", "", "2", "1"), ("Chairs", "", "150", "1"), ("Bajot Patla", "", "4", "1"), ("Shade", "30*40 FT", "1", "1"), ("Gazebo", "", "4", "1"), ("Coolers", "", "8", "1"), ("Tables with Frill", "", "5", "1"), ("Genset", "62 KV", "1", "1")]),
+    ("Varmaala", [("Platform", "10*10 FT", "1", "1"), ("Mirror Walkway", "4*20 FT", "1", "1"), ("Garlands", "", "2", "1"), ("Floral Chaddar", "", "1", "1")]),
+    ("Wedding", [("Gate", "8*120 FT", "1", "1"), ("Phera Mandap", "24*24 FT", "1", "1"), ("Chandeliers", "16*16 FT", "1", "1"), ("Tree Drape", "", "1", "1"), ("Photobooth", "10*10 FT", "1", "1"), ("Couple Chairs", "", "6", "1"), ("Gazebo", "12*12 FT", "3", "1"), ("Gazebo Dunlop", "", "9", "1"), ("Chauri", "", "4", "1"), ("Golden Props", "", "1", "1"), ("Bajot Patla (Hawan)", "", "5", "1"), ("Mattresses", "", "10", "1"), ("Dunlop Sofas", "", "12", "1"), ("Chairs", "", "200", "1"), ("Round Tables", "", "10", "1"), ("LED Lights", "", "40", "1"), ("Ground Lights", "", "70", "1"), ("Genset", "125 KV", "1", "1")]),
+]
+
+
+def _ensure_quotation_fields_and_data():
+    for fieldname, label in (("relief_venue", "Venue"), ("relief_client_phone", "Client Phone")):
+        if not frappe.db.exists("Custom Field", {"dt": "Quotation", "fieldname": fieldname}):
+            frappe.get_doc({"doctype": "Custom Field", "dt": "Quotation", "fieldname": fieldname, "label": label, "fieldtype": "Data", "insert_after": "relief_event_end_date"}).insert(ignore_permissions=True)
+    frappe.clear_cache(doctype="Quotation")
+    for name in frappe.get_all("Quotation", filters={"party_name": ["like", "%Nikunj%"]}, pluck="name"):
+        doc = frappe.get_doc("Quotation", name)
+        doc.relief_venue = doc.get("relief_venue") or "Praveg Resort, Kachigam"
+        doc.relief_client_phone = doc.get("relief_client_phone") or "9820113581"
+        text = " ".join((r.description or "") for r in doc.items)
+        if "3D Welcome" not in text or "Varmaala" not in " ".join((r.item_name or "") for r in doc.items):
+            total = float(doc.grand_total or 0)
+            item_code = doc.items[0].item_code if doc.items else None
+            if not item_code:
+                if not frappe.db.exists("Item", "Relief Wedding Package"):
+                    frappe.get_doc({"doctype": "Item", "item_code": "Relief Wedding Package", "item_name": "Relief Wedding Package", "item_group": "Services", "stock_uom": "Nos", "is_stock_item": 0}).insert(ignore_permissions=True)
+                item_code = "Relief Wedding Package"
+            doc.items = []
+            for idx, (section, rows) in enumerate(_RELIEF_SECTIONS):
+                doc.append("items", {"item_code": item_code, "item_name": section, "description": "\n".join("|".join(r) for r in rows), "qty": 1, "rate": total if idx == 0 else 0, "uom": "Nos"})
+        doc.flags.ignore_permissions = True
+        doc.save(ignore_permissions=True)
+    frappe.db.commit()
+
+
+_RELIEF_QUOTATION_HTML = """
+<style>
+@page { size: A4; margin: 12mm 12mm 14mm 12mm; }
+body { font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 11px; }
+.head { text-align: center; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 10px; }
+.head img { height: 72px; }
+.head h1 { font-size: 26px; letter-spacing: 4px; margin: 2px 0 0 0; }
+.head .tag { font-style: italic; font-size: 12px; }
+.head .addr { font-size: 11px; margin-top: 4px; line-height: 1.5; }
+.meta { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+.meta td { vertical-align: top; padding: 2px 4px; }
+.meta .lbl { font-weight: bold; width: 90px; }
+table.items { width: 100%; border-collapse: collapse; }
+table.items th, table.items td { border: 1px solid #000; padding: 4px 6px; }
+table.items th { background: #eee; text-align: center; }
+table.items td.c { text-align: center; }
+tr.section td { font-weight: bold; background: #ddd; }
+.total { margin-top: 14px; font-size: 13px; }
+.total table { width: 100%; border-collapse: collapse; }
+.total td { border: 1px solid #000; padding: 6px 8px; }
+.terms { margin-top: 14px; line-height: 1.6; }
+.sign { width: 100%; margin-top: 44px; }
+.sign td { width: 50%; vertical-align: top; }
+</style>
+<div class="head">
+  <img src="/files/relief-events-logo.png">
+  <h1>RELIEF EVENTS</h1>
+  <div class="tag">Your satisfaction, our passion</div>
+  <div class="addr">813, A Wing, Sonorous, Vapi - 396191<br>8758787377 / 9510514949 &nbsp;|&nbsp; info@reliefevents.in</div>
+</div>
+<table class="meta">
+  <tr><td class="lbl">Client:</td><td>{{ doc.party_name or doc.customer_name or '' }}{% if doc.get('relief_client_phone') or doc.get('contact_mobile') %} &nbsp;({{ doc.get('relief_client_phone') or doc.get('contact_mobile') }}){% endif %}</td><td class="lbl">Quotation:</td><td>{{ doc.name }}</td></tr>
+  <tr><td class="lbl">Venue:</td><td>{{ doc.get('relief_venue') or '' }}</td><td class="lbl">Date:</td><td>{{ frappe.utils.formatdate(doc.transaction_date) if doc.transaction_date else '' }}</td></tr>
+  <tr><td class="lbl">Event:</td><td colspan="3">{% if doc.get('relief_event_date') %}{{ frappe.utils.formatdate(doc.relief_event_date) }}{% if doc.get('relief_event_end_date') %} to {{ frappe.utils.formatdate(doc.relief_event_end_date) }}{% endif %}{% endif %}</td></tr>
+</table>
+<table class="items">
+  <thead><tr><th style="width:8%">Sr. No.</th><th>Particular</th><th style="width:16%">Size</th><th style="width:12%">Qnty</th><th style="width:10%">Days</th></tr></thead>
+  <tbody>
+  {% set ns = namespace(n=0) %}
+  {% for row in doc.items %}
+    <tr class="section"><td colspan="5">{{ row.item_name or row.item_code }}</td></tr>
+    {% for line in (row.description or '').split('\n') if '|' in line %}
+      {% set parts = line.split('|') %}{% set ns.n = ns.n + 1 %}
+      <tr><td class="c">{{ ns.n }}</td><td>{{ parts[0] }}</td><td class="c">{{ parts[1] if parts|length > 1 else '' }}</td><td class="c">{{ parts[2] if parts|length > 2 else '' }}</td><td class="c">{{ parts[3] if parts|length > 3 else '' }}</td></tr>
+    {% endfor %}
+  {% endfor %}
+  </tbody>
+</table>
+<div class="total"><table>
+  <tr><td><b>Total Package Price</b> (To be confirmed)</td><td style="width:28%">&#8377; ____________</td></tr>
+  <tr><td>60% Advance on Confirmation</td><td>&#8377; ____________</td></tr>
+  <tr><td>30% Before 20 Days of Event</td><td>&#8377; ____________</td></tr>
+  <tr><td>10% On Event Day</td><td>&#8377; ____________</td></tr>
+</table></div>
+<div class="terms"><b>Terms &amp; Conditions:</b>
+<ol>
+<li>Room and food for the Relief Events team to be arranged by the client.</li>
+<li>Last-moment changes / additions cannot be assured.</li>
+<li>We are not responsible for power or technical failures beyond our control.</li>
+<li>Please have patience and co-operate with our team during the event.</li>
+</ol></div>
+<table class="sign"><tr><td>Client Signature<br><br>______________________<br>{{ doc.party_name or '' }}</td><td style="text-align:right">For Relief Events<br><br>______________________<br>Bharat Thakur<br>Founder</td></tr></table>
+"""
+
+
+def _ensure_relief_quotation_print_format():
+    if frappe.db.exists("Print Format", "Relief Quotation"):
+        pf = frappe.get_doc("Print Format", "Relief Quotation")
+    else:
+        pf = frappe.get_doc({"doctype": "Print Format", "name": "Relief Quotation"})
+    pf.doc_type = "Quotation"
+    pf.module = "Relief Events" if frappe.db.exists("Module Def", "Relief Events") else pf.get("module")
+    pf.custom_format = 1
+    pf.print_format_type = "Jinja"
+    pf.html = _RELIEF_QUOTATION_HTML
+    pf.css = ""
+    pf.flags.ignore_permissions = True
+    pf.save(ignore_permissions=True)
+    if not frappe.db.exists("Property Setter", {"doc_type": "Quotation", "property": "default_print_format"}):
+        frappe.get_doc({"doctype": "Property Setter", "doc_type": "Quotation", "doctype_or_field": "DocType", "property": "default_print_format", "property_type": "Data", "value": "Relief Quotation"}).insert(ignore_permissions=True)
+    else:
+        frappe.db.set_value("Property Setter", {"doc_type": "Quotation", "property": "default_print_format"}, "value", "Relief Quotation", update_modified=False)
+    frappe.clear_cache()
+    frappe.db.commit()
+
+
+_setup_before_quotation_fix = setup
+
+
+def setup():
+    _setup_before_quotation_fix()
+    for fn in (_fix_permlevel_property_setters, _ensure_quotation_fields_and_data, _ensure_relief_quotation_print_format):
+        try:
+            fn()
+        except Exception as e:
+            frappe.db.rollback()
+            print("quotation fix skipped", fn.__name__, e)
+
+
+# --- Quotation item autocomplete / quick add ---
+def _ensure_item_autocomplete():
+    # Editable section/size/days on Quotation Item grid rows.
+    for fieldname, label, fieldtype in (("relief_section", "Section", "Data"), ("relief_size", "Size", "Data"), ("relief_days", "Days", "Data")):
+        if not frappe.db.exists("Custom Field", {"dt": "Quotation Item", "fieldname": fieldname}):
+            frappe.get_doc({"doctype": "Custom Field", "dt": "Quotation Item", "fieldname": fieldname, "label": label, "fieldtype": fieldtype, "insert_after": "description", "in_list_view": 1, "columns": 2}).insert(ignore_permissions=True)
+    # Item link search needs read/select permission for quotation roles.
+    _ensure_read_permission("Item", ["Relief Owner", "Relief Manager", "Relief Coordinator", "Sales Manager", "Sales User", "System Manager", "Stock User"])
+    # Seed every function particular (and section) as a searchable Item so
+    # typing in item_code/item_name shows suggestions immediately.
+    if not frappe.db.exists("Item Group", "Services"):
+        frappe.get_doc({"doctype": "Item Group", "item_group_name": "Services", "parent_item_group": "All Item Groups"}).insert(ignore_permissions=True)
+    names = []
+    for section, rows in _RELIEF_SECTIONS:
+        names.append((section, section, ""))
+        for particular, size, qty, days in rows:
+            names.append((particular, section, size))
+    for item_name, section, size in names:
+        code = item_name
+        if not frappe.db.exists("Item", code):
+            frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": item_name, "item_group": "Services", "stock_uom": "Nos", "is_stock_item": 0, "is_sales_item": 1, "standard_rate": 0, "description": (section + (" | " + size if size else ""))}).insert(ignore_permissions=True)
+        else:
+            frappe.db.set_value("Item", code, {"item_name": item_name, "disabled": 0, "is_sales_item": 1}, update_modified=False)
+    # Quick-add client script: button inserts a blank particular row and
+    # focuses item_code so the autocomplete dropdown opens on typing.
+    script = """frappe.ui.form.on('Quotation', {refresh(frm){ if(!frm._relief_quick){ frm._relief_quick=1; frm.add_custom_button('Quick Add Particular', () => { const row = frm.add_child('items'); frm.refresh_field('items'); setTimeout(() => { const grid = frm.fields_dict.items.grid; const grow = grid.grid_rows_by_docname[row.name]; if(grow){ grow.toggle_view(true); const f = grow.columns && grow.columns.item_code; if(f && f.field){ f.field.$input && f.field.$input.focus(); } } }, 300); }); } }});"""
+    if frappe.db.exists("Client Script", "Relief Quotation Quick Add"):
+        cs = frappe.get_doc("Client Script", "Relief Quotation Quick Add")
+    else:
+        cs = frappe.get_doc({"doctype": "Client Script", "name": "Relief Quotation Quick Add"})
+    cs.dt = "Quotation"; cs.view = "Form"; cs.enabled = 1; cs.script = script
+    cs.flags.ignore_permissions = True; cs.save(ignore_permissions=True)
+    frappe.clear_cache()
+    frappe.db.commit()
+
+
+_setup_before_item_fix = setup
+
+
+def setup():
+    _setup_before_item_fix()
+    try:
+        _ensure_item_autocomplete()
+    except Exception as e:
+        frappe.db.rollback()
+        print("item autocomplete skipped", e)
