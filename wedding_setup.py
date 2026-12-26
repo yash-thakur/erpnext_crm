@@ -1253,3 +1253,37 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("section default v3 skipped", e)
+
+
+# --- Print strictly by relief_section, never parse description ---
+_RELIEF_ITEMS_LOOP = """{% set ns = namespace(n=0, section='__none__') %}
+{% for row in doc.items %}{% if 'Complete Event Package' not in (row.item_name or '') %}{% if (row.get('relief_section') or '') != ns.section %}{% set ns.section = row.get('relief_section') or '' %}{% if ns.section %}<tr class="section"><td colspan="5">{{ ns.section }}</td></tr>{% endif %}{% endif %}{% set ns.n = ns.n + 1 %}<tr><td class="c">{{ ns.n }}</td><td>{{ row.item_name or row.item_code }}</td><td class="c">{{ row.get('relief_size') or '' }}</td><td class="c">{% if '[qty-blank]' not in (row.description or '') %}{{ row.qty|int if row.qty == row.qty|int else row.qty }}{% endif %}</td><td class="c">{{ row.get('relief_days') or '' }}</td></tr>{% endif %}{% endfor %}
+</tbody></table>"""
+
+def _clean_row_descriptions():
+    for row in frappe.get_all("Quotation Item", filters={"description": ["like", "%|%"]}, fields=["name", "item_name", "relief_section", "description"]):
+        if row.relief_section and row.item_name and row.item_name != row.relief_section:
+            frappe.db.set_value("Quotation Item", row.name, "description", row.item_name, update_modified=False)
+    frappe.db.commit()
+
+_setup_before_strict_print = setup
+def setup():
+    _setup_before_strict_print()
+    try:
+        _relief_print_from_rows()
+        _clean_row_descriptions()
+    except Exception as e:
+        frappe.db.rollback()
+        print("strict print skipped", e)
+
+
+# Only multi-line pipe descriptions are section rows
+_expand_before_guard = _expand_quotation_item_rows
+def _expand_quotation_item_rows():
+    for qname in frappe.get_all("Quotation", filters={"docstatus": ["<", 2]}, pluck="name"):
+        doc = frappe.get_doc("Quotation", qname)
+        section_rows = [r for r in doc.items if (r.description or "").count("|") >= 3]
+        if not section_rows:
+            continue
+        _expand_before_guard()
+        break
