@@ -801,3 +801,31 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("item autocomplete skipped", e)
+
+
+# Existing section descriptions are semicolon-separated rows; expand all 65.
+_RELIEF_QUOTATION_HTML = (_RELIEF_QUOTATION_HTML
+    .replace("doc.party_name or doc.customer_name", "doc.customer_name or doc.party_name")
+    .replace("(row.description or '').split('\\n') if '|' in line", "(row.description or '').replace(';', '\\n').split('\\n') if '|' in line and not line.strip().startswith(('Venue:', 'Event:', 'Mobile:'))")
+    .replace("<tr class=\"section\"><td colspan=\"5\">{{ row.item_name or row.item_code }}</td></tr>", "{% if 'Complete Event Package' not in (row.item_name or '') %}<tr class=\"section\"><td colspan=\"5\">{{ row.item_name or row.item_code }}</td></tr>{% endif %}"))
+
+
+def _fix_quick_add_script():
+    script = "frappe.ui.form.on('Quotation', {refresh(frm){ frm.add_custom_button('Quick Add Particular', () => { const row = frm.add_child('items'); frm.refresh_field('items'); setTimeout(() => { const g = frm.fields_dict.items.grid.grid_rows_by_docname[row.name]; if(g){ g.toggle_view(true); const c = g.columns && g.columns.item_code; if(c && c.field && c.field.$input) c.field.$input.focus(); } }, 300); }); }});"
+    if frappe.db.exists("Client Script", "Relief Quotation Quick Add"):
+        frappe.db.set_value("Client Script", "Relief Quotation Quick Add", {"script": script, "enabled": 1}, update_modified=False)
+        frappe.clear_cache()
+        frappe.db.commit()
+
+
+_setup_before_print_v2 = setup
+
+
+def setup():
+    _setup_before_print_v2()
+    for fn in (_ensure_relief_quotation_print_format, _fix_quick_add_script):
+        try:
+            fn()
+        except Exception as e:
+            frappe.db.rollback()
+            print("quotation v2 skipped", fn.__name__, e)
