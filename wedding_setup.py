@@ -1077,3 +1077,69 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("section autocomplete skipped", e)
+
+
+# --- Never rebuild quotation items on migrate; restore Nikunj exact rows once ---
+def _ensure_quotation_fields_and_data():
+    for qname in ("SAL-QTN-2026-00001", "SAL-QTN-2026-00002"):
+        if not frappe.db.exists("Quotation", qname):
+            continue
+        doc = frappe.get_doc("Quotation", qname)
+        changed = False
+        for field, value in (("relief_venue", "Praveg Resort, Kachigam"), ("relief_client_phone", "9820113581"), ("relief_event_date", "2027-01-27"), ("relief_event_end_date", "2027-01-28")):
+            if doc.meta.has_field(field) and not doc.get(field):
+                doc.set(field, value); changed = True
+        if changed:
+            doc.flags.ignore_permissions = True
+            doc.save(ignore_permissions=True)
+    frappe.db.commit()
+
+_NIKUNJ_EXACT = [
+("Essential (Both Days)", ["3D Welcome Setup|4*8FT|7|2","Welcome Signboard|3*6|1|2","Main Entrance Gate|12*12|1|2","Hospitality Desk|10*3|1|2","LED Par Light||30|2","Ganesh Idol Decor||1|2"]),
+("Carnival & Haldi (Day 1)", ["Function Signboard|3*5|3|1","Gate Walkway|12*20|1|1","Couple Seating (Haldi)|12*16|1|1","Carpet (Haldi)|10*10|1|1","Couple Sofa Gardening||1|1","Urli||2|1","Indian Seatings||6|1","Shade Drapes|50*20|2|1","Game Shade|40*40|1|1","Photobooth|10*10|1|1","Chairs with Bow||200|1","Genda Flowers||1|1","Ambience on Stairs Decor (Rajwadi)|||1","Genset without Diesel|62KV|1|1"]),
+("Sangeet (Day 1)", ["Mirror Welcome|3*6|1|1","Gate Walkway|8*140|1|1","Sangeet Setup Stage (Truss)|20*32|1|1","DJ Console||5|1","Couple Sofa Gardening||1|1","Photobooth|10*10|1|1","Candles||50|1","Mattresses||80|1","Round Tables||10|1","Dunlop Sofas||12|1","LED Par Lights||60|1","Ground Lights||40|1","Genset without Diesel|125KV|1|1"]),
+("Ritual (Day 2)", ["Stage (Groom)|10*10|2|1","Flex Backdrop (Bride)|10*10|1|1","Indian Seating||2|1","Chairs||150|1","Bajot Patla||4|1","Shade|30*40|1|1","Gazebo||4|1","Coolers||8|1","Tables with Frill||5|1","Genset without Diesel|62KV|1|1"]),
+("Varmaala (Day 2)", ["Platform|10*10|1|1","Mirror Walkway|4*20|1|1","Garlands||2|1","Floral Chaddar||1|1"]),
+("Wedding (Day 2)", ["Gate Walkway|8*120|1|1","Phera Mandap|24*24|1|1","Chandeliers|16*16|1|1","Seating Sofas (VIP)||10|1","Mattresses||100|1","Chairs||300|1","Round Tables||20|1","Dining Tables||50|1","Dining Chairs||400|1","Coolers||15|1","Buffet Setup||1|1","Golden Props Ambience|||1","Welcome Signboard|3*6|2|1","Photobooth|10*10|1|1","LED Par Lights||40|1","Ground Lights||70|1","Genset without Diesel|125KV|1|1"]),
+]
+
+def _restore_nikunj_exact():
+    for qname in ("SAL-QTN-2026-00001", "SAL-QTN-2026-00002"):
+        if not frappe.db.exists("Quotation", qname):
+            continue
+        doc = frappe.get_doc("Quotation", qname)
+        names = [r.item_name for r in doc.items]
+        if "3D Welcome Setup" in names:
+            continue
+        if "3D Welcome" not in names:
+            continue
+        doc.items = []
+        for section, lines in _NIKUNJ_EXACT:
+            for line in lines:
+                particular, size, qty_text, days = line.split("|")
+                _ensure_item_exists(particular, section, size)
+                qty = float(qty_text) if qty_text else 0
+                doc.append("items", {"doctype": "Quotation Item", "item_code": particular, "item_name": particular, "description": particular + ("\n[qty-blank]" if not qty else ""), "qty": qty or 1, "rate": 0, "uom": "Nos", "relief_section": section, "relief_size": size, "relief_days": days})
+        doc.flags.ignore_permissions = True
+        doc.save(ignore_permissions=True)
+        frappe.db.commit()
+        print("nikunj exact rows restored", qname, len(doc.items))
+
+_setup_before_restore = setup
+def setup():
+    _setup_before_restore()
+    try:
+        _restore_nikunj_exact()
+    except Exception as e:
+        frappe.db.rollback()
+        print("nikunj restore skipped", e)
+
+
+_NIKUNJ_EXACT = [
+("Essential (Both Days)", ["3D Welcome Setup|4*8FT|7|2","Welcome Signboard|3*6|1|2","Main Entrance Gate|12*12|1|2","Hospitality Desk|10*3|1|2","LED Par Light||30|2","Ganesh Idol Decor||1|2"]),
+("Carnival & Haldi (Day 1)", ["Function Signboard|3*5|3|1","Gate with Walkway|12*20|1|1","Couple Seating with Backdrop|12*16|1|1","Carpet on Edge with Backdrop (Haldi)|10*10|1|1","Couple Sofa||1|1","Urli||2|1","Indian Seatings||6|1","Shade with Drapes|50*20|2|1","Shade for Game Area|40*40|1|1","Photobooth|10*10|1|1","Chairs with Bow||200|1","Genda Petals|10KG|1|1","Ambience on Stairs Decor (Rajwadi)|||1","Genset without Diesel|62KV|1|1"]),
+("Sangeet (Day 1)", ["Mirror Signboard with Floral|3*6|1|1","Gate with Walkway|8*140|1|1","Main Stage with Backdrop|20*32|1|1","Console Table with Candles and Floral||5|1","Couple Sofa Gardening||1|1","Photobooth Gate Area|10*10|1|1","Candle Ambience||50|1","Mattresses with Cover and Pillow||80|1","Round Table with Overlay||10|1","Dunlop Sofa for Guest||12|1","LED Par Light||60|1","Ground Lights||40|1","Genset without Diesel|125KV|1|1"]),
+("Ritual (Day 2)", ["Stage with Backdrop Groom|10*10|2|1","Flex Backdrop for Bride|10*10|1|1","Indian Seating Bride and Groom||2|1","Chairs with Bow||150|1","2 Bajot 2 Patla||4|1","Shade|30*40|1|1","Gazebo Colourful Drape||4|1","Jumbo Coolers||8|1","Table with Frill||5|1","Genset|62KV|1|1"]),
+("Varmaala (Day 2)", ["Stage Platform with Carpet|10*10|1|1","Mirror Walkway|4*20|1|1","Couple Garland||2|1","Floral Chaddar Bride Entry||1|1"]),
+("Wedding (Day 2)", ["Gate with Walkway|8*120|1|1","Phera Platform 1ft|24*24|1|1","Chandeliers and Flower Hangings on Tree|16*16|1|1","Tree Trunk Drape Red Cloth||1|1","Photobooth|10*10|1|1","Couples Chairs Low||6|1","Gazebo|12*12|3|1","Gazebo with Dunlop Sofa||9|1","Chauri||4|1","Golden Props Ambience|||1","2 Bajot 2 Patla 1 Hawan Kund||5|1","Dunlop Mattresses with Cover||10|1","Dunlop Sofa||12|1","Chairs with Bow||200|1","Round Table with Overlay||10|1","LED Par Lights||40|1","Ground Lights||70|1","Genset|125KV|1|1"]),
+]
