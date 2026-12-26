@@ -546,3 +546,35 @@ def setup():
         print("wedding setup chain skipped after error:", e)
     _leftover_fixes()
     _repair_existing_instalments()
+
+
+# Event date lives on the quotation (27-28 Jan 2027 for Nikunj); instalment
+# 2 is event-20d and instalment 3 is the event day, not valid_till.
+def _ensure_event_date_fields():
+    for fieldname, label in (("relief_event_date", "Event Date"), ("relief_event_end_date", "Event End Date")):
+        if not frappe.db.exists("Custom Field", {"dt": "Quotation", "fieldname": fieldname}):
+            frappe.get_doc({"doctype": "Custom Field", "dt": "Quotation", "fieldname": fieldname, "label": label, "fieldtype": "Date", "insert_after": "valid_till"}).insert(ignore_permissions=True)
+    frappe.clear_cache(doctype="Quotation")
+    for name in frappe.get_all("Quotation", filters={"party_name": ["like", "%Nikunj%"]}, pluck="name"):
+        if not frappe.db.get_value("Quotation", name, "relief_event_date"):
+            frappe.db.set_value("Quotation", name, {"relief_event_date": "2027-01-27", "relief_event_end_date": "2027-01-28"}, update_modified=False)
+    frappe.db.commit()
+
+
+def _repair_existing_instalments():
+    _ensure_event_date_fields()
+    rows = frappe.get_all("Relief Payment Collection", filters={"status": "Pending", "notes": ["like", "% instalment %"]}, fields=["name", "due_date", "notes", "quotation"])
+    for row in rows:
+        if not row.quotation or not frappe.db.exists("Quotation", row.quotation):
+            continue
+        try:
+            number = int(str(row.notes).split(" instalment ")[1].split()[0])
+        except Exception:
+            continue
+        quotation = frappe.get_doc("Quotation", row.quotation)
+        target = _instalment_due_dates(quotation)[number]
+        if number == 1 and not (quotation.get("valid_till") and str(row.due_date) == str(quotation.get("valid_till"))):
+            continue  # confirmation date is frozen once set
+        if str(row.due_date) != str(target):
+            frappe.db.set_value("Relief Payment Collection", row.name, "due_date", target)
+    frappe.db.commit()
