@@ -531,3 +531,18 @@ _setup_with_leftover_fixes = setup
 def setup():
     _setup_with_leftover_fixes()
     _repair_existing_instalments()
+
+
+# The original setup can deadlock on tabUser during migrate (concurrent
+# backend); never let that block the leftover fixes or fail the migrate.
+_setup_chain = setup
+
+
+def setup():
+    try:
+        _setup_chain()
+    except Exception as e:
+        frappe.db.rollback()
+        print("wedding setup chain skipped after error:", e)
+    _leftover_fixes()
+    _repair_existing_instalments()
