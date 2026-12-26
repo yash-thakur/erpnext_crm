@@ -1666,3 +1666,41 @@ def setup():
         frappe.clear_cache(); frappe.db.commit()
     except Exception as e:
         frappe.db.rollback(); print('list cols version skipped', e)
+
+
+# --- Recompute latest/count from actual revisions (delete/trash safe) ---
+def _recompute_version_labels(exclude=None):
+    rows = frappe.get_all('Quotation', fields=['name','relief_is_revision','relief_revision','relief_parent_quotation','relief_revision_count'], limit_page_length=0)
+    rows = [r for r in rows if r.name != exclude]
+    maxrev = {}; childcount = {}
+    for r in rows:
+        if r.relief_parent_quotation:
+            maxrev[r.relief_parent_quotation] = max(maxrev.get(r.relief_parent_quotation,0), r.relief_revision or 0)
+            childcount[r.relief_parent_quotation] = childcount.get(r.relief_parent_quotation,0) + 1
+    for r in rows:
+        if r.relief_is_revision:
+            label = 'V%s' % (r.relief_revision or 0)
+            if (r.relief_revision or 0) >= maxrev.get(r.relief_parent_quotation,0) and (r.relief_revision or 0) > 0:
+                label += ' Latest'
+            frappe.db.set_value('Quotation', r.name, 'relief_version_label', label, update_modified=False)
+        else:
+            count = childcount.get(r.name,0); latest = maxrev.get(r.name,0)
+            label = ('Latest V%s' % latest) if latest else 'Main'
+            frappe.db.set_value('Quotation', r.name, {'relief_version_label': label, 'relief_revision_count': count}, update_modified=False)
+
+def on_quotation_delete(doc, method=None):
+    try:
+        _recompute_version_labels(exclude=doc.name)
+    except Exception as e:
+        print('version recompute on delete skipped', e)
+
+_setup_before_deletefix = setup
+def setup():
+    try:
+        _setup_before_deletefix()
+    except Exception as e:
+        frappe.db.rollback(); print('setup chain error before deletefix:', e)
+    try:
+        _recompute_version_labels(); frappe.clear_cache(); frappe.db.commit()
+    except Exception as e:
+        frappe.db.rollback(); print('deletefix recompute skipped', e)
