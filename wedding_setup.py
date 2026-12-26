@@ -890,3 +890,84 @@ _setup_before_seed = setup
 def setup():
     _setup_before_seed()
     _seed_particular_items()
+
+
+# --- Expand section-description rows into actual Quotation Item rows ---
+_RELIEF_ITEMS_LOOP = """{% set ns = namespace(n=0, section='') %}
+{% for row in doc.items %}{% if 'Complete Event Package' not in (row.item_name or '') %}
+{% if '|' in (row.description or '') %}<tr class="section"><td colspan="5">{{ row.item_name or row.item_code }}</td></tr>
+{% for line in (row.description or '').split('\n') %}{% if '|' in line %}{% set parts = line.split('|') %}{% set ns.n = ns.n + 1 %}<tr><td class="c">{{ ns.n }}</td><td>{{ parts[0] }}</td><td class="c">{{ parts[1] if parts|length > 1 else '' }}</td><td class="c">{{ parts[2] if parts|length > 2 else '' }}</td><td class="c">{{ parts[3] if parts|length > 3 else '' }}</td></tr>{% endif %}{% endfor %}
+{% else %}{% if (row.get('relief_section') or '') != ns.section %}{% set ns.section = row.get('relief_section') or '' %}{% if ns.section %}<tr class="section"><td colspan="5">{{ ns.section }}</td></tr>{% endif %}{% endif %}{% set ns.n = ns.n + 1 %}<tr><td class="c">{{ ns.n }}</td><td>{{ row.item_name or row.item_code }}</td><td class="c">{{ row.get('relief_size') or '' }}</td><td class="c">{% if '[qty-blank]' not in (row.description or '') %}{{ row.qty|int if row.qty == row.qty|int else row.qty }}{% endif %}</td><td class="c">{{ row.get('relief_days') or '' }}</td></tr>{% endif %}{% endif %}{% endfor %}
+</table>"""
+
+def _relief_print_from_rows():
+    import re
+    global _RELIEF_QUOTATION_HTML
+    new_html, count = re.subn(r"\{% set ns = namespace\(n=0\) %\}.*?</table>", lambda m: _RELIEF_ITEMS_LOOP, _RELIEF_QUOTATION_HTML, flags=re.S)
+    if count:
+        _RELIEF_QUOTATION_HTML = new_html
+    _ensure_relief_quotation_print_format()
+
+def _ensure_item_exists(name, section, size):
+    if frappe.db.exists("Item", name):
+        return
+    group = "Event Functions" if frappe.db.exists("Item Group", "Event Functions") else (frappe.db.get_value("Item", {"item_group": ["is", "set"]}, "item_group") or "Services")
+    frappe.get_doc({"doctype": "Item", "item_code": name, "item_name": name, "item_group": group, "stock_uom": "Nos", "is_stock_item": 0, "is_sales_item": 1, "description": (section + (" | " + size if size else ""))}).insert(ignore_permissions=True)
+
+def _expand_quotation_item_rows():
+    for qname in frappe.get_all("Quotation", filters={"docstatus": ["<", 2]}, pluck="name"):
+        try:
+            doc = frappe.get_doc("Quotation", qname)
+            if not any("|" in (r.description or "") for r in doc.items):
+                continue
+            rows = []
+            for r in doc.items:
+                if "Complete Event Package" in (r.item_name or ""):
+                    continue
+                if "|" not in (r.description or ""):
+                    rows.append(r.as_dict())
+                    continue
+                section = r.get("relief_section") or r.item_name or r.item_code or ""
+                for line in (r.description or "").replace(";", "\n").splitlines():
+                    if "|" not in line:
+                        continue
+                    parts = [p.strip() for p in line.split("|")]
+                    while len(parts) < 4:
+                        parts.append("")
+                    particular, size, qty_text, days = parts[:4]
+                    if not particular:
+                        continue
+                    _ensure_item_exists(particular, section, size)
+                    try:
+                        qty = float(qty_text)
+                    except Exception:
+                        qty = 0
+                    rows.append({"doctype": "Quotation Item", "item_code": particular, "item_name": particular, "description": particular + ("\n[qty-blank]" if not qty else ""), "qty": qty or 1, "rate": 0, "uom": "Nos", "relief_section": section, "relief_size": size, "relief_days": days})
+            if rows:
+                doc.items = []
+                for row in rows:
+                    row.pop("name", None); row.pop("parent", None); row.pop("parenttype", None); row.pop("parentfield", None)
+                    doc.append("items", row)
+                doc.flags.ignore_permissions = True
+                doc.save(ignore_permissions=True)
+                frappe.db.commit()
+                print("quotation rows expanded", qname, len(rows))
+        except Exception as e:
+            frappe.db.rollback()
+            print("quotation row expansion skipped", qname, e)
+
+def _quotation_grid_labels():
+    try:
+        if not frappe.db.exists("Property Setter", {"doc_type": "Quotation Item", "field_name": "item_code", "property": "label"}):
+            frappe.get_doc({"doctype": "Property Setter", "doc_type": "Quotation Item", "field_name": "item_code", "property": "label", "property_type": "Data", "value": "Particular"}).insert(ignore_permissions=True)
+        frappe.db.commit()
+    except Exception as e:
+        frappe.db.rollback()
+        print("quotation grid label skipped", e)
+
+_setup_before_expand = setup
+def setup():
+    _setup_before_expand()
+    _relief_print_from_rows()
+    _expand_quotation_item_rows()
+    _quotation_grid_labels()
