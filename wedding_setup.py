@@ -470,3 +470,64 @@ _setup_before_leftover_fixes = setup
 def setup():
     _setup_before_leftover_fixes()
     _leftover_fixes()
+
+
+# Corrected signatures/notes matching the original make_instalments(name).
+_ensure_read_permission_v1 = _ensure_read_permission
+
+
+def _ensure_read_permission(doctype, roles):
+    if not frappe.db.exists("DocType", doctype):
+        return
+    if not frappe.db.exists("Custom DocPerm", {"parent": doctype, "permlevel": 0}):
+        for perm in frappe.get_all("DocPerm", filters={"parent": doctype, "permlevel": 0}, fields=["*"]):
+            values = {k: v for k, v in perm.items() if k not in ("name", "creation", "modified", "modified_by", "owner", "idx", "docstatus", "parent", "parentfield", "parenttype")}
+            frappe.get_doc({"doctype": "Custom DocPerm", "parent": doctype, "parentfield": "permissions", "parenttype": "DocType", **values}).insert(ignore_permissions=True)
+    _ensure_read_permission_v1(doctype, roles)
+
+
+@frappe.whitelist()
+def make_instalments(name, method=None):
+    doc = frappe.get_doc("Quotation", name.name if hasattr(name, "name") else name)
+    if doc.get("docstatus") == 2 or not doc.get("grand_total"):
+        return []
+    due_dates = _instalment_due_dates(doc)
+    made = []
+    for i, (pct, stage) in enumerate([(60, "Advance on Booking"), (30, "Before Event"), (10, "On Event Day")], start=1):
+        note = f"{doc.name} instalment {i} {pct}%"
+        existing = frappe.db.get_value("Relief Payment Collection", {"notes": note}, ["name", "due_date", "status"], as_dict=True)
+        if existing:
+            if existing.status == "Pending" and doc.get("valid_till") and str(existing.due_date) == str(doc.get("valid_till")):
+                frappe.db.set_value("Relief Payment Collection", existing.name, "due_date", due_dates[i])
+            continue
+        made.append(frappe.get_doc({
+            "doctype": "Relief Payment Collection", "customer": doc.party_name,
+            "quotation": doc.name, "amount": round(float(doc.grand_total) * pct / 100, 2),
+            "due_date": due_dates[i], "status": "Pending", "notes": note,
+            "relief_installment_no": i, "relief_due_stage": stage,
+        }).insert(ignore_permissions=True).name)
+    frappe.db.commit()
+    return made
+
+
+def _repair_existing_instalments():
+    rows = frappe.get_all("Relief Payment Collection", filters={"status": "Pending", "notes": ["like", "% instalment %"]}, fields=["name", "due_date", "notes", "quotation"])
+    for row in rows:
+        if not row.quotation or not frappe.db.exists("Quotation", row.quotation):
+            continue
+        try:
+            number = int(str(row.notes).split(" instalment ")[1].split()[0])
+        except Exception:
+            continue
+        quotation = frappe.get_doc("Quotation", row.quotation)
+        if quotation.get("valid_till") and str(row.due_date) == str(quotation.get("valid_till")):
+            frappe.db.set_value("Relief Payment Collection", row.name, "due_date", _instalment_due_dates(quotation)[number])
+    frappe.db.commit()
+
+
+_setup_with_leftover_fixes = setup
+
+
+def setup():
+    _setup_with_leftover_fixes()
+    _repair_existing_instalments()
