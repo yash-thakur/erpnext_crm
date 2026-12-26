@@ -971,3 +971,55 @@ def setup():
     _relief_print_from_rows()
     _expand_quotation_item_rows()
     _quotation_grid_labels()
+
+
+# v2: strip HTML tags stored in section descriptions before creating Items
+def _clean_part(text):
+    import re as _re
+    return _re.sub(r"<[^>]+>", " ", text or "").replace("&amp;", "&").replace("&nbsp;", " ").strip()
+
+def _expand_quotation_item_rows():
+    for qname in frappe.get_all("Quotation", filters={"docstatus": ["<", 2]}, pluck="name"):
+        try:
+            doc = frappe.get_doc("Quotation", qname)
+            if not any("|" in (r.description or "") for r in doc.items):
+                continue
+            rows = []
+            for r in doc.items:
+                if "Complete Event Package" in (r.item_name or ""):
+                    continue
+                if "|" not in (r.description or ""):
+                    rows.append(r.as_dict())
+                    continue
+                section = _clean_part(r.get("relief_section") or r.item_name or r.item_code or "")
+                for line in (r.description or "").replace(";", "\n").splitlines():
+                    if "|" not in line:
+                        continue
+                    parts = [_clean_part(p) for p in line.split("|")]
+                    while len(parts) < 4:
+                        parts.append("")
+                    particular, size, qty_text, days = parts[:4]
+                    if not particular:
+                        continue
+                    _ensure_item_exists(particular, section, size)
+                    try:
+                        qty = float(qty_text)
+                    except Exception:
+                        qty = 0
+                    rows.append({"doctype": "Quotation Item", "item_code": particular, "item_name": particular, "description": particular + ("\n[qty-blank]" if not qty else ""), "qty": qty or 1, "rate": 0, "uom": "Nos", "relief_section": section, "relief_size": size, "relief_days": days})
+            if rows:
+                doc.items = []
+                for row in rows:
+                    for k in ("name", "parent", "parenttype", "parentfield"):
+                        row.pop(k, None)
+                    doc.append("items", row)
+                doc.flags.ignore_permissions = True
+                doc.save(ignore_permissions=True)
+                frappe.db.commit()
+                print("quotation rows expanded", qname, len(rows))
+        except Exception as e:
+            frappe.db.rollback()
+            print("quotation row expansion skipped", qname, e)
+
+def _quotation_grid_labels():
+    pass
