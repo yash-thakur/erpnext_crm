@@ -1195,3 +1195,61 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("section autocomplete v2 skipped", e)
+
+
+# v3: default section via grid add_new_row wrap
+def _section_default_v3():
+    script = """
+function relief_section_options(frm) {
+    var standard = ['Essential','Carnival & Haldi','Sangeet','Ritual','Varmaala','Wedding','Reception','Essential (Both Days)','Carnival & Haldi (Day 1)','Sangeet (Day 1)','Ritual (Day 2)','Varmaala (Day 2)','Wedding (Day 2)'];
+    var used = (frm.doc.items || []).map(function(r) { return r.relief_section; }).filter(Boolean);
+    var all = [];
+    used.concat(standard).forEach(function(s) { if (all.indexOf(s) === -1) all.push(s); });
+    var df = frappe.meta.get_docfield('Quotation Item', 'relief_section');
+    if (df) df.options = all.join('\\n');
+}
+function relief_default_section(frm, row) {
+    var rows = frm.doc.items || [];
+    var idx = row ? rows.findIndex(function(r) { return r.name === row.name; }) : rows.length - 1;
+    var prev = idx > 0 ? rows[idx - 1] : null;
+    var target = row || rows[idx];
+    if (target && prev && prev.relief_section && !target.relief_section) {
+        frappe.model.set_value(target.doctype, target.name, 'relief_section', prev.relief_section);
+    }
+}
+frappe.ui.form.on('Quotation', {
+    refresh: function(frm) {
+        relief_section_options(frm);
+        var grid = frm.fields_dict.items && frm.fields_dict.items.grid;
+        if (grid && grid.add_new_row && !grid._relief_section_default) {
+            grid._relief_section_default = true;
+            var orig = grid.add_new_row.bind(grid);
+            grid.add_new_row = function() {
+                var row = orig.apply(null, arguments);
+                setTimeout(function() { relief_default_section(frm, row); }, 50);
+                return row;
+            };
+        }
+    },
+    items_add: function(frm, cdt, cdn) { relief_default_section(frm, locals[cdt][cdn]); relief_section_options(frm); }
+});
+frappe.ui.form.on('Quotation Item', {
+    items_add: function(frm, cdt, cdn) { relief_default_section(frm, locals[cdt][cdn]); },
+    relief_section: function(frm) { relief_section_options(frm); }
+});
+"""
+    cs = frappe.get_doc("Client Script", "Relief Quotation Section Autocomplete")
+    cs.script = script; cs.enabled = 1
+    cs.flags.ignore_permissions = True
+    cs.save(ignore_permissions=True)
+    frappe.clear_cache()
+    frappe.db.commit()
+
+_setup_before_section_v3 = setup
+def setup():
+    _setup_before_section_v3()
+    try:
+        _section_default_v3()
+    except Exception as e:
+        frappe.db.rollback()
+        print("section default v3 skipped", e)
