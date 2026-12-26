@@ -1645,3 +1645,4 @@ def setup():
         _version_badge_setup()
     except Exception as e:
         frappe.db.rollback(); print('version badge setup skipped', e)
+create_revision = frappe.whitelist()(create_revision)
