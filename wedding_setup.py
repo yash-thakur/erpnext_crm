@@ -1646,3 +1646,23 @@ def setup():
     except Exception as e:
         frappe.db.rollback(); print('version badge setup skipped', e)
 create_revision = frappe.whitelist()(create_revision)
+
+
+# Ensure Version column in saved List View Settings
+_setup_before_listcols = setup
+def setup():
+    try:
+        _setup_before_listcols()
+    except Exception as e:
+        frappe.db.rollback(); print('setup chain error before listcols:', e)
+    try:
+        import json as _json
+        for name in frappe.get_all('List View Settings', filters={'name':'Quotation'}, pluck='name'):
+            fields = _json.loads(frappe.db.get_value('List View Settings', name, 'fields') or '[]')
+            if not any(f.get('fieldname') == 'relief_version_label' for f in fields):
+                idx = next((i+1 for i,f in enumerate(fields) if f.get('fieldname') in ('status_field','status')), 1)
+                fields.insert(idx, {'fieldname':'relief_version_label','label':'Version','width':150})
+                frappe.db.set_value('List View Settings', name, 'fields', _json.dumps(fields), update_modified=False)
+        frappe.clear_cache(); frappe.db.commit()
+    except Exception as e:
+        frappe.db.rollback(); print('list cols version skipped', e)
