@@ -829,3 +829,38 @@ def setup():
         except Exception as e:
             frappe.db.rollback()
             print("quotation v2 skipped", fn.__name__, e)
+
+
+def _normalize_quotation_descriptions():
+    for name in frappe.get_all("Quotation", pluck="name"):
+        doc = frappe.get_doc("Quotation", name)
+        changed = False
+        rows = []
+        for row in doc.items:
+            if "Complete Event Package" in (row.item_name or ""):
+                changed = True
+                continue
+            desc = (row.description or "").replace(";", chr(10))
+            lines = [l.strip() for l in desc.split(chr(10)) if l.strip() and not l.strip().startswith(("Venue:", "Event:", "Mobile:"))]
+            new_desc = chr(10).join(lines)
+            if new_desc != (row.description or ""):
+                row.description = new_desc
+                changed = True
+            rows.append(row)
+        if changed:
+            doc.items = rows
+            doc.flags.ignore_permissions = True
+            doc.save(ignore_permissions=True)
+    frappe.db.commit()
+
+
+_setup_before_normalize = setup
+
+
+def setup():
+    _setup_before_normalize()
+    try:
+        _normalize_quotation_descriptions()
+    except Exception as e:
+        frappe.db.rollback()
+        print("quotation normalize skipped", e)
