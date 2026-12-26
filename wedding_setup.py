@@ -335,3 +335,138 @@ def _gap_fields():
         create_custom_fields(f, update=True)
     except Exception as e:
         frappe.db.rollback(); print("gap fields skipped", e)
+
+
+# --- Leftover fixes: login logo, instalment due dates, Wedding Deals card ---
+from frappe.utils import add_days, getdate, nowdate
+
+
+def _event_date(doc):
+    for field in ("relief_wedding_date", "wedding_date", "event_date", "relief_event_date"):
+        if doc.get(field):
+            return getdate(doc.get(field))
+    party = (doc.get("party_name") or doc.get("customer_name") or "").strip().lower()
+    token = party.split()[0] if party else ""
+    for dt in ("CRM Deal", "Project"):
+        try:
+            meta = frappe.get_meta(dt)
+            if not meta.has_field("relief_wedding_date"):
+                continue
+            fields = ["name", "relief_wedding_date"] + [
+                f for f in ("organization", "customer", "relief_customer", "project_name", "lead_name", "deal_owner")
+                if meta.has_field(f)
+            ]
+            rows = frappe.get_all(dt, filters={"relief_wedding_date": ["is", "set"]}, fields=fields, order_by="relief_wedding_date asc")
+            matches = [r for r in rows if token and any(token in str(v).lower() for v in r.values() if v)]
+            for row in matches:
+                if getdate(row.relief_wedding_date) >= getdate(nowdate()):
+                    return getdate(row.relief_wedding_date)
+            if matches:
+                return getdate(matches[-1].relief_wedding_date)
+        except Exception as e:
+            frappe.db.rollback()
+            print("event date lookup skipped", dt, e)
+    return getdate(doc.get("valid_till")) if doc.get("valid_till") else getdate(nowdate())
+
+
+def _instalment_due_dates(doc):
+    event = _event_date(doc)
+    return {1: nowdate(), 2: add_days(event, -20), 3: event}
+
+
+def make_instalments(doc, method=None):
+    if doc.get("docstatus") == 2 or not doc.get("grand_total"):
+        return
+    if not frappe.db.exists("DocType", "Relief Payment Collection"):
+        return
+    due_dates = _instalment_due_dates(doc)
+    for i, pct in enumerate((60, 30, 10), start=1):
+        note = f"Instalment {i} ({pct}%) for {doc.name}"
+        existing = frappe.db.get_value("Relief Payment Collection", {"notes": note}, ["name", "due_date", "status"], as_dict=True)
+        if existing:
+            # Repair legacy records that all carried the quotation valid-till date.
+            if existing.status == "Pending" and doc.get("valid_till") and str(existing.due_date) == str(doc.get("valid_till")):
+                frappe.db.set_value("Relief Payment Collection", existing.name, "due_date", due_dates[i])
+            continue
+        frappe.get_doc({
+            "doctype": "Relief Payment Collection",
+            "customer": doc.get("party_name") or doc.get("customer_name"),
+            "quotation": doc.name,
+            "amount": round(float(doc.grand_total) * pct / 100, 2),
+            "due_date": due_dates[i],
+            "status": "Pending",
+            "notes": note,
+        }).insert(ignore_permissions=True)
+
+
+def _ensure_read_permission(doctype, roles):
+    if not frappe.db.exists("DocType", doctype):
+        return
+    if not frappe.db.exists("Custom DocPerm", {"parent": doctype}):
+        for perm in frappe.get_all("DocPerm", filters={"parent": doctype}, fields=["*"]):
+            values = {k: v for k, v in perm.items() if k not in ("name", "creation", "modified", "modified_by", "owner", "idx", "docstatus", "parent", "parentfield", "parenttype")}
+            frappe.get_doc({"doctype": "Custom DocPerm", "parent": doctype, "parentfield": "permissions", "parenttype": "DocType", **values}).insert(ignore_permissions=True)
+    for role in roles:
+        if not frappe.db.exists("Role", role):
+            continue
+        name = frappe.db.get_value("Custom DocPerm", {"parent": doctype, "role": role, "permlevel": 0}, "name")
+        if name:
+            frappe.db.set_value("Custom DocPerm", name, {"read": 1, "report": 1, "print": 1, "export": 1})
+        else:
+            frappe.get_doc({"doctype": "Custom DocPerm", "parent": doctype, "parentfield": "permissions", "parenttype": "DocType", "role": role, "permlevel": 0, "read": 1, "report": 1, "print": 1, "export": 1, "select": 1}).insert(ignore_permissions=True)
+
+
+def _leftover_fixes():
+    logo = "/files/relief-events-logo.png"
+    for field in ("app_logo", "favicon", "splash_image"):
+        try:
+            if frappe.get_meta("Website Settings").has_field(field):
+                frappe.db.set_single_value("Website Settings", field, logo)
+        except Exception as e:
+            frappe.db.rollback()
+            print("website logo skipped", field, e)
+    # Existing pending instalments: 60% today (confirmation), 30% event-20d, 10% event day.
+    try:
+        rows = frappe.get_all("Relief Payment Collection", filters={"status": "Pending", "notes": ["like", "Instalment %"]}, fields=["name", "due_date", "notes", "quotation"])
+        for row in rows:
+            if not row.quotation or not frappe.db.exists("Quotation", row.quotation):
+                continue
+            try:
+                number = int(str(row.notes).split()[1])
+            except Exception:
+                continue
+            quotation = frappe.get_doc("Quotation", row.quotation)
+            if quotation.get("valid_till") and str(row.due_date) == str(quotation.get("valid_till")):
+                frappe.db.set_value("Relief Payment Collection", row.name, "due_date", _instalment_due_dates(quotation)[number])
+    except Exception as e:
+        frappe.db.rollback()
+        print("instalment date repair skipped", e)
+    roles = ["Relief Owner", "Relief Manager", "Relief Coordinator", "Sales Manager", "Sales User", "System Manager"]
+    for doctype in ("CRM Deal", "Quotation", "Sales Order"):
+        try:
+            _ensure_read_permission(doctype, roles)
+        except Exception as e:
+            frappe.db.rollback()
+            print("card permission skipped", doctype, e)
+    try:
+        if frappe.db.exists("Number Card", "Wedding Deals"):
+            card = frappe.get_doc("Number Card", "Wedding Deals")
+            card.is_public = 1
+            have = {r.role for r in card.get("roles") or []}
+            for role in roles:
+                if role not in have and frappe.db.exists("Role", role):
+                    card.append("roles", {"role": role})
+            card.save(ignore_permissions=True)
+    except Exception as e:
+        frappe.db.rollback()
+        print("Wedding Deals card skipped", e)
+    frappe.clear_cache()
+    frappe.db.commit()
+
+
+_setup_before_leftover_fixes = setup
+
+
+def setup():
+    _setup_before_leftover_fixes()
+    _leftover_fixes()
