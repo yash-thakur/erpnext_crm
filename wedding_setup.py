@@ -864,3 +864,29 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("quotation normalize skipped", e)
+
+
+def _seed_particular_items():
+    group = frappe.db.get_value("Item", {"item_group": ["is", "set"]}, "item_group") or "Services"
+    uom = frappe.db.get_value("Item", {}, "stock_uom") or "Nos"
+    names = []
+    for section, rows in _RELIEF_SECTIONS:
+        names.append((section, section, ""))
+        for particular, size, qty, days in rows:
+            names.append((particular, section, size))
+    for item_name, section, size in names:
+        try:
+            if not frappe.db.exists("Item", item_name):
+                frappe.get_doc({"doctype": "Item", "item_code": item_name, "item_name": item_name, "item_group": group, "stock_uom": uom, "is_stock_item": 0, "is_sales_item": 1, "description": section + ((" | " + size) if size else "")}).insert(ignore_permissions=True)
+            frappe.db.commit()
+        except Exception as e:
+            frappe.db.rollback()
+            print("item seed skipped", item_name, e)
+
+
+_setup_before_seed = setup
+
+
+def setup():
+    _setup_before_seed()
+    _seed_particular_items()
