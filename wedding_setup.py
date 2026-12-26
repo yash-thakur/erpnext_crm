@@ -1472,3 +1472,54 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("legacy revisions skipped", e)
+
+
+# --- Opening main quotation shows latest revision only ---
+def _latest_revision_script():
+    script = """
+frappe.ui.form.on('Quotation', { refresh: function(frm) {
+    if (frm.is_new()) return;
+    frm.add_custom_button('Create Revision', function() { frappe.call({method: 'relief_events.wedding_setup.create_revision', args: {name: frm.doc.name}, callback: function(r) { frappe.set_route('Form', 'Quotation', r.message); }}); });
+    frm.add_custom_button('Generate 60-30-10 Instalments', function() { frappe.call({method: 'relief_events.wedding_setup.make_instalments', args: {name: frm.doc.name}, callback: function() { frappe.msgprint('Instalments generated'); }}); });
+    if (frm.doc.relief_is_revision && frm.doc.relief_parent_quotation) {
+        frm.add_custom_button('View Main', function() { sessionStorage.setItem('relief_view_main_' + frm.doc.relief_parent_quotation, '1'); frappe.set_route('Form', 'Quotation', frm.doc.relief_parent_quotation); });
+        frm.add_custom_button('Older Revisions', function() { frappe.route_options = {relief_parent_quotation: frm.doc.relief_parent_quotation}; frappe.set_route('List', 'Quotation'); });
+        frappe.db.get_value('Quotation', frm.doc.relief_parent_quotation, 'relief_revision_count').then(function(r) {
+            var count = (r.message && r.message.relief_revision_count) || 0;
+            var latest = count && (frm.doc.relief_revision || 0) >= count;
+            frm.dashboard.add_comment(latest ? ('Rev ' + frm.doc.relief_revision + ' — latest revision of ' + frm.doc.relief_parent_quotation) : ('Revision Rev ' + (frm.doc.relief_revision || 1) + ' of ' + frm.doc.relief_parent_quotation), latest ? 'green' : 'blue', true);
+        });
+    } else if (frm.doc.relief_revision_count) {
+        frm.add_custom_button('Revisions (' + frm.doc.relief_revision_count + ')', function() { frappe.route_options = {relief_parent_quotation: frm.doc.name}; frappe.set_route('List', 'Quotation'); });
+        var key = 'relief_view_main_' + frm.doc.name;
+        if (sessionStorage.getItem(key)) {
+            sessionStorage.removeItem(key);
+            frm.dashboard.add_comment('Viewing main quotation — latest revision is Rev ' + frm.doc.relief_revision_count, 'orange', true);
+            frm.add_custom_button('Latest Revision', function() { frappe.db.get_list('Quotation', {filters: {relief_parent_quotation: frm.doc.name}, fields: ['name'], order_by: 'relief_revision desc', limit: 1}).then(function(rows) { if (rows && rows.length) frappe.set_route('Form', 'Quotation', rows[0].name); }); });
+        } else if (!frm._relief_redirecting_latest) {
+            frm._relief_redirecting_latest = true;
+            frappe.db.get_list('Quotation', {filters: {relief_parent_quotation: frm.doc.name}, fields: ['name'], order_by: 'relief_revision desc', limit: 1}).then(function(rows) {
+                if (rows && rows.length && rows[0].name !== frm.doc.name) frappe.set_route('Form', 'Quotation', rows[0].name);
+            });
+        }
+    }
+}});
+"""
+    cs = frappe.get_doc("Client Script", "Relief Quotation Revision")
+    cs.script = script; cs.enabled = 1; cs.flags.ignore_permissions = True
+    cs.save(ignore_permissions=True)
+    frappe.clear_cache()
+    frappe.db.commit()
+
+_setup_before_latest_revision = setup
+def setup():
+    try:
+        _setup_before_latest_revision()
+    except Exception as e:
+        frappe.db.rollback()
+        print("setup chain error before latest revision:", e)
+    try:
+        _latest_revision_script()
+    except Exception as e:
+        frappe.db.rollback()
+        print("latest revision script skipped", e)
