@@ -1287,3 +1287,26 @@ def _expand_quotation_item_rows():
             continue
         _expand_before_guard()
         break
+
+
+def _force_strict_print():
+    import re
+    pf = frappe.get_doc("Print Format", "Relief Quotation")
+    new_html, count = re.subn(r"\{% set ns = namespace\(n=0[^%]*%\) %\}.*?</table>", lambda m: _RELIEF_ITEMS_LOOP, pf.html or "", flags=re.S)
+    if not count:
+        new_html, count = re.subn(r"\{% set ns = namespace\(n=0[^%]*%\}.*?</table>", lambda m: _RELIEF_ITEMS_LOOP, pf.html or "", flags=re.S)
+    print("force strict print replacements", count)
+    if count:
+        frappe.db.set_value("Print Format", "Relief Quotation", "html", new_html)
+        frappe.clear_cache()
+        frappe.db.commit()
+
+_setup_before_force_strict = setup
+def setup():
+    _setup_before_force_strict()
+    try:
+        _force_strict_print()
+        _clean_row_descriptions()
+    except Exception as e:
+        frappe.db.rollback()
+        print("force strict print skipped", e)
