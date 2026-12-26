@@ -1325,3 +1325,99 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("force strict v4 skipped", e)
+
+
+# --- Revisions as sub-versions of a parent quotation ---
+@frappe.whitelist()
+def create_revision(name):
+    src = frappe.get_doc("Quotation", name)
+    parent = src.get("relief_parent_quotation") or src.name
+    count = frappe.db.count("Quotation", {"relief_parent_quotation": parent})
+    doc = frappe.copy_doc(src)
+    doc.relief_parent_quotation = parent
+    doc.relief_is_revision = 1
+    doc.relief_revision = count + 1
+    doc.relief_revision_count = 0
+    doc.docstatus = 0
+    doc.flags.ignore_permissions = True
+    doc.insert(ignore_permissions=True)
+    frappe.db.set_value("Quotation", parent, "relief_revision_count", count + 1, update_modified=False)
+    frappe.db.commit()
+    return doc.name
+
+def _revision_subversions():
+    create_custom_fields({"Quotation": [
+        {"fieldname": "relief_parent_quotation", "label": "Parent Quotation", "fieldtype": "Link", "options": "Quotation", "insert_after": "relief_revision", "in_list_view": 1},
+        {"fieldname": "relief_is_revision", "label": "Is Revision", "fieldtype": "Check", "insert_after": "relief_parent_quotation"},
+        {"fieldname": "relief_revision_count", "label": "Revisions", "fieldtype": "Int", "insert_after": "relief_is_revision", "read_only": 1, "in_list_view": 1},
+    ]}, ignore_validate=True)
+    frappe.clear_cache(doctype="Quotation")
+    if frappe.db.exists("Quotation", "SAL-QTN-2026-00002") and frappe.db.exists("Quotation", "SAL-QTN-2026-00001"):
+        frappe.db.set_value("Quotation", "SAL-QTN-2026-00002", {"relief_parent_quotation": "SAL-QTN-2026-00001", "relief_is_revision": 1, "relief_revision": 1}, update_modified=False)
+    for q in frappe.get_all("Quotation", filters={"relief_is_revision": ["!=", 1]}, pluck="name"):
+        frappe.db.set_value("Quotation", q, "relief_revision_count", frappe.db.count("Quotation", {"relief_parent_quotation": q}), update_modified=False)
+    form_script = """
+frappe.ui.form.on('Quotation', { refresh: function(frm) {
+    if (frm.is_new()) return;
+    frm.add_custom_button('Create Revision', function() { frappe.call({method: 'relief_events.wedding_setup.create_revision', args: {name: frm.doc.name}, callback: function(r) { frappe.set_route('Form', 'Quotation', r.message); }}); });
+    frm.add_custom_button('Generate 60-30-10 Instalments', function() { frappe.call({method: 'relief_events.wedding_setup.make_instalments', args: {name: frm.doc.name}, callback: function() { frappe.msgprint('Instalments generated'); }}); });
+    if (frm.doc.relief_is_revision && frm.doc.relief_parent_quotation) {
+        frm.add_custom_button('Main Quotation', function() { frappe.set_route('Form', 'Quotation', frm.doc.relief_parent_quotation); });
+        frm.dashboard.add_comment('Revision Rev ' + (frm.doc.relief_revision || 1) + ' of ' + frm.doc.relief_parent_quotation, 'blue', true);
+    } else if (frm.doc.relief_revision_count) {
+        frm.add_custom_button('Revisions (' + frm.doc.relief_revision_count + ')', function() { frappe.route_options = {relief_parent_quotation: frm.doc.name}; frappe.set_route('List', 'Quotation'); });
+    }
+}});
+"""
+    if frappe.db.exists("Client Script", "Relief Quotation Revision"):
+        cs = frappe.get_doc("Client Script", "Relief Quotation Revision"); cs.script = form_script; cs.enabled = 1; cs.flags.ignore_permissions = True; cs.save(ignore_permissions=True)
+    else:
+        frappe.get_doc({"doctype": "Client Script", "name": "Relief Quotation Revision", "dt": "Quotation", "view": "Form", "enabled": 1, "script": form_script}).insert(ignore_permissions=True)
+    list_script = """
+frappe.listview_settings['Quotation'] = Object.assign(frappe.listview_settings['Quotation'] || {}, {
+    add_fields: ['relief_revision_count', 'relief_parent_quotation', 'relief_is_revision', 'relief_revision'],
+    onload: function(listview) {
+        var opts = frappe.route_options || {};
+        if (!opts.relief_parent_quotation && !listview._relief_show_revisions) {
+            listview.filter_area.add('Quotation', 'relief_is_revision', '!=', 1);
+        }
+        listview.page.add_inner_button(__('Show Revisions'), function() {
+            listview._relief_show_revisions = true;
+            listview.filter_area.remove('relief_is_revision');
+            listview.refresh();
+        });
+        listview.page.add_inner_button(__('Main Quotations Only'), function() {
+            listview._relief_show_revisions = false;
+            listview.filter_area.add('Quotation', 'relief_is_revision', '!=', 1);
+            listview.refresh();
+        });
+    }
+});
+"""
+    if frappe.db.exists("Client Script", "Relief Quotation List Revisions"):
+        cs = frappe.get_doc("Client Script", "Relief Quotation List Revisions"); cs.script = list_script; cs.enabled = 1; cs.flags.ignore_permissions = True; cs.save(ignore_permissions=True)
+    else:
+        frappe.get_doc({"doctype": "Client Script", "name": "Relief Quotation List Revisions", "dt": "Quotation", "view": "List", "enabled": 1, "script": list_script}).insert(ignore_permissions=True)
+    import re
+    pf = frappe.get_doc("Print Format", "Relief Quotation")
+    if "relief_is_revision" not in (pf.html or ""):
+        row = "<tr><td><b>Revision:</b></td><td>{% if doc.get('relief_is_revision') %}Rev {{ doc.relief_revision or 1 }} of {{ doc.relief_parent_quotation or '' }}{% else %}Main{% if doc.get('relief_revision_count') %} ({{ doc.relief_revision_count }} revision(s)){% endif %}{% endif %}</td><td></td><td></td></tr>"
+        new_html, count = re.subn(r"(Event:</b>.*?</tr>)", lambda m: m.group(1) + row, pf.html or "", count=1, flags=re.S)
+        if count:
+            frappe.db.set_value("Print Format", "Relief Quotation", "html", new_html)
+    frappe.clear_cache()
+    frappe.db.commit()
+
+_setup_before_revisions = setup
+def setup():
+    try:
+        _setup_before_revisions()
+    except Exception as e:
+        frappe.db.rollback()
+        print("setup chain error before revisions:", e)
+    try:
+        _revision_subversions()
+        _force_strict_print()
+    except Exception as e:
+        frappe.db.rollback()
+        print("revision subversions skipped", e)
