@@ -158,3 +158,25 @@ hooks = hooks_file.read_text()
 import re
 hooks = hooks.replace("relief-events-logo-v4.svg", "relief-events-black.png").replace("relief-events-logo.svg", "relief-events-black.png")
 hooks_file.write_text(hooks)
+
+
+# 6) Recompute latest version/count when a quotation revision is deleted.
+hooks = hooks_file.read_text()
+if 'on_quotation_delete' not in hooks:
+    hooks += '''
+try:
+    doc_events
+except NameError:
+    doc_events = {}
+doc_events.setdefault('Quotation', {})
+for _ev in ('on_trash', 'after_delete'):
+    _existing = doc_events['Quotation'].get(_ev)
+    _handler = 'relief_events.wedding_setup.on_quotation_delete'
+    if not _existing:
+        doc_events['Quotation'][_ev] = _handler
+    elif isinstance(_existing, list) and _handler not in _existing:
+        _existing.append(_handler)
+    elif _existing != _handler:
+        doc_events['Quotation'][_ev] = [_existing, _handler]
+'''
+    hooks_file.write_text(hooks)
