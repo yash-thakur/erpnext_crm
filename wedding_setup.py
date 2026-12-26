@@ -1523,3 +1523,28 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("latest revision script skipped", e)
+
+
+# Rename script to bust browser doctype cache
+_setup_before_rename = setup
+def setup():
+    try:
+        _setup_before_rename()
+    except Exception as e:
+        frappe.db.rollback()
+        print('setup chain error before rename:', e)
+    try:
+        old = frappe.get_doc('Client Script', 'Relief Quotation Revision')
+        if frappe.db.exists('Client Script', 'Relief Quotation Latest Revision'):
+            cs = frappe.get_doc('Client Script', 'Relief Quotation Latest Revision')
+            cs.script = old.script; cs.enabled = 1; cs.dt = 'Quotation'; cs.view = 'Form'
+            cs.save(ignore_permissions=True)
+        else:
+            cs = frappe.get_doc({'doctype': 'Client Script', 'name': 'Relief Quotation Latest Revision', 'dt': 'Quotation', 'view': 'Form', 'enabled': 1, 'script': old.script})
+            cs.insert(ignore_permissions=True)
+        old.enabled = 0; old.save(ignore_permissions=True)
+        frappe.clear_cache()
+        frappe.db.commit()
+    except Exception as e:
+        frappe.db.rollback()
+        print('rename revision script skipped', e)
