@@ -1143,3 +1143,55 @@ _NIKUNJ_EXACT = [
 ("Varmaala (Day 2)", ["Stage Platform with Carpet|10*10|1|1","Mirror Walkway|4*20|1|1","Couple Garland||2|1","Floral Chaddar Bride Entry||1|1"]),
 ("Wedding (Day 2)", ["Gate with Walkway|8*120|1|1","Phera Platform 1ft|24*24|1|1","Chandeliers and Flower Hangings on Tree|16*16|1|1","Tree Trunk Drape Red Cloth||1|1","Photobooth|10*10|1|1","Couples Chairs Low||6|1","Gazebo|12*12|3|1","Gazebo with Dunlop Sofa||9|1","Chauri||4|1","Golden Props Ambience|||1","2 Bajot 2 Patla 1 Hawan Kund||5|1","Dunlop Mattresses with Cover||10|1","Dunlop Sofa||12|1","Chairs with Bow||200|1","Round Table with Overlay||10|1","LED Par Lights||40|1","Ground Lights||70|1","Genset|125KV|1|1"]),
 ]
+
+
+# v2: insert new Client Script instead of save
+def _section_autocomplete_v2():
+    name = frappe.db.get_value("Custom Field", {"dt": "Quotation Item", "fieldname": "relief_section"}, "name")
+    if name:
+        frappe.db.set_value("Custom Field", name, {"fieldtype": "Autocomplete", "options": "\n".join(_RELIEF_STANDARD_SECTIONS)})
+        frappe.db.commit()
+    script = """
+function relief_section_options(frm) {
+    var standard = ['Essential','Carnival & Haldi','Sangeet','Ritual','Varmaala','Wedding','Reception','Essential (Both Days)','Carnival & Haldi (Day 1)','Sangeet (Day 1)','Ritual (Day 2)','Varmaala (Day 2)','Wedding (Day 2)'];
+    var used = (frm.doc.items || []).map(function(r) { return r.relief_section; }).filter(Boolean);
+    var all = [];
+    used.concat(standard).forEach(function(s) { if (all.indexOf(s) === -1) all.push(s); });
+    var df = frappe.meta.get_docfield('Quotation Item', 'relief_section');
+    if (df) df.options = all.join('\\n');
+}
+frappe.ui.form.on('Quotation', {
+    refresh: function(frm) { relief_section_options(frm); },
+    items_add: function(frm, cdt, cdn) {
+        var rows = frm.doc.items || [];
+        var idx = rows.findIndex(function(r) { return r.name === cdn; });
+        var prev = idx > 0 ? rows[idx - 1] : rows[rows.length - 2];
+        var row = locals[cdt][cdn];
+        if (prev && prev.relief_section && !row.relief_section) {
+            frappe.model.set_value(cdt, cdn, 'relief_section', prev.relief_section);
+        }
+        relief_section_options(frm);
+    }
+});
+frappe.ui.form.on('Quotation Item', {
+    relief_section: function(frm) { relief_section_options(frm); }
+});
+"""
+    if frappe.db.exists("Client Script", "Relief Quotation Section Autocomplete"):
+        cs = frappe.get_doc("Client Script", "Relief Quotation Section Autocomplete")
+        cs.dt = "Quotation"; cs.view = "Form"; cs.enabled = 1; cs.script = script
+        cs.flags.ignore_permissions = True
+        cs.save(ignore_permissions=True)
+    else:
+        frappe.get_doc({"doctype": "Client Script", "name": "Relief Quotation Section Autocomplete", "dt": "Quotation", "view": "Form", "enabled": 1, "script": script}).insert(ignore_permissions=True)
+    frappe.clear_cache()
+    frappe.db.commit()
+
+_setup_before_section_v2 = setup
+def setup():
+    _setup_before_section_v2()
+    try:
+        _section_autocomplete_v2()
+    except Exception as e:
+        frappe.db.rollback()
+        print("section autocomplete v2 skipped", e)
