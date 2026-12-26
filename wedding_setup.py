@@ -1310,3 +1310,18 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print("force strict print skipped", e)
+
+
+_setup_before_force_v4 = setup
+def setup():
+    try:
+        _setup_before_force_v4()
+    except Exception as e:
+        frappe.db.rollback()
+        print("setup chain error before force strict:", e)
+    try:
+        _force_strict_print()
+        _clean_row_descriptions()
+    except Exception as e:
+        frappe.db.rollback()
+        print("force strict v4 skipped", e)
