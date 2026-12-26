@@ -1548,3 +1548,100 @@ def setup():
     except Exception as e:
         frappe.db.rollback()
         print('rename revision script skipped', e)
+
+
+# --- Version column/badge in quotation list ---
+def _recompute_version_labels():
+    rows = frappe.get_all('Quotation', fields=['name','relief_is_revision','relief_revision','relief_parent_quotation','relief_revision_count'], limit_page_length=0)
+    maxrev = {}
+    for r in rows:
+        if r.relief_parent_quotation:
+            maxrev[r.relief_parent_quotation] = max(maxrev.get(r.relief_parent_quotation,0), r.relief_revision or 0)
+    for r in rows:
+        if r.relief_is_revision:
+            label = 'V%s' % (r.relief_revision or 0)
+            if (r.relief_revision or 0) >= maxrev.get(r.relief_parent_quotation,0) and (r.relief_revision or 0) > 0:
+                label += ' Latest'
+        elif (r.relief_revision_count or 0) > 0:
+            label = 'Latest V%s' % r.relief_revision_count
+        else:
+            label = 'Main'
+        frappe.db.set_value('Quotation', r.name, 'relief_version_label', label, update_modified=False)
+
+_create_revision_before_version = create_revision
+def create_revision(name):
+    result = _create_revision_before_version(name)
+    try:
+        _recompute_version_labels(); frappe.db.commit()
+    except Exception as e:
+        frappe.db.rollback(); print('version labels after revision skipped', e)
+    return result
+
+_VERSION_LIST_JS = '''
+frappe.listview_settings['Quotation'] = {
+    add_fields: ['relief_is_revision','relief_revision','relief_revision_count','relief_version_label','relief_parent_quotation'],
+    formatters: {
+        relief_version_label: function(value, df, doc) {
+            let v = value || '';
+            if (!doc.relief_is_revision && doc.relief_revision_count) v = 'Latest V' + doc.relief_revision_count;
+            if (doc.relief_is_revision && doc.relief_revision) v = 'V' + doc.relief_revision + ((value||'').indexOf('Latest') > -1 ? ' Latest' : '');
+            if (!v) return '';
+            let latest = v.indexOf('Latest') > -1;
+            let parts = v.replace('Latest','').trim();
+            let html = '<span class="indicator-pill ' + (latest ? 'green' : 'gray') + '">' + frappe.utils.escape_html(parts) + '</span>';
+            if (latest) html += ' <span class="indicator-pill green">Latest</span>';
+            return html;
+        }
+    },
+    onload: function(listview) {
+        const opts = frappe.route_options || {};
+        if (opts.relief_parent_quotation) { listview.sort_by = 'relief_revision'; listview.sort_order = 'desc'; }
+        listview.page.add_inner_button(__('Show Revisions'), function() {
+            listview.filter_area.remove('relief_is_revision');
+            listview.sort_by = 'relief_revision'; listview.sort_order = 'desc';
+            listview.refresh();
+        });
+        listview.page.add_inner_button(__('Main Quotations Only'), function() {
+            listview.filter_area.add([[listview.doctype, 'relief_is_revision', '!=', 1]]);
+            listview.sort_by = 'creation'; listview.sort_order = 'desc';
+            listview.refresh();
+        });
+        if (!opts.relief_parent_quotation) {
+            setTimeout(function() {
+                const has = listview.filter_area.get().some(f => f[1] === 'relief_is_revision');
+                if (!has) { listview.filter_area.add([[listview.doctype, 'relief_is_revision', '!=', 1]]); listview.refresh(); }
+            }, 300);
+        } else {
+            setTimeout(function() { listview.refresh(); }, 300);
+        }
+    }
+};
+'''
+
+def _version_badge_setup():
+    from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+    create_custom_fields({'Quotation': [dict(fieldname='relief_version_label', label='Version', fieldtype='Data', insert_after='relief_parent_quotation', in_list_view=1, read_only=1)]}, ignore_validate=True)
+    frappe.db.set_value('Custom Field', 'Quotation-relief_version_label', {'in_list_view':1,'label':'Version','read_only':1}, update_modified=False)
+    _recompute_version_labels()
+    if frappe.db.exists('Client Script', 'Relief Quotation List Versions'):
+        cs = frappe.get_doc('Client Script', 'Relief Quotation List Versions')
+        cs.script = _VERSION_LIST_JS; cs.enabled = 1; cs.dt = 'Quotation'; cs.view = 'List'
+        cs.save(ignore_permissions=True)
+    else:
+        cs = frappe.get_doc({'doctype':'Client Script','name':'Relief Quotation List Versions','dt':'Quotation','view':'List','enabled':1,'script':_VERSION_LIST_JS})
+        cs.insert(ignore_permissions=True)
+    if frappe.db.exists('Client Script', 'Relief Quotation List Revisions'):
+        old = frappe.get_doc('Client Script', 'Relief Quotation List Revisions')
+        old.enabled = 0; old.save(ignore_permissions=True)
+    frappe.clear_cache(); frappe.db.commit()
+
+_setup_before_version = setup
+def setup():
+    try:
+        _setup_before_version()
+    except Exception as e:
+        frappe.db.rollback(); print('setup chain error before version:', e)
+    try:
+        _version_badge_setup()
+    except Exception as e:
+        frappe.db.rollback(); print('version badge setup skipped', e)
